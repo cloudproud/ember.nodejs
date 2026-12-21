@@ -1,0 +1,139 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
+import pg from 'pg'
+import mysql from 'mysql2'
+import mysqlPromise from 'mysql2/promise'
+import { install, Span } from '../dist/span.js'
+import { instrumentSql } from '../dist/sql-drivers.js'
+
+function capture(name, driver) {
+  const context = new AsyncLocalStorage()
+  const spans = []
+  install({ queue: { enqueue(span) { spans.push(span) } }, context })
+  instrumentSql(name, driver)
+  const root = new Span('request', 2)
+  return {
+    run: fn => context.run(root, fn),
+    release: fn => context.run(new Span('another request', 2), fn),
+    check(...statuses) {
+      assert.deepEqual(spans.map(span => span.status.code), statuses)
+      for (const span of spans) {
+        assert.equal(span.parentSpanId, root.spanId)
+        const system = span.attributes.find(a => a.key === 'db.system.name')
+        assert.equal(system.value.stringValue, name === 'pg' ? 'postgresql' : 'mysql')
+      }
+      assert.doesNotMatch(JSON.stringify(spans), /private-value/)
+    },
+  }
+}
+
+// Exercise the real protocol parsers and pooling queues on loopback, without
+// credentials or a database service. Only acknowledge the commands we send.
+async function listen(t, accept) {
+  const server = createServer(accept).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  return { host: '127.0.0.1', port: server.address().port }
+}
+
+test('pg queued queries use the waiter context, not the releasing request', async t => {
+  const { run, release, check } = capture('pg', pg)
+  const address = await listen(t, socket => {
+    const ready = Buffer.from('5a0000000549', 'hex') // ReadyForQuery, idle
+    socket.on('data', data => { if (data[0] !== 0x58) socket.write(ready) })
+  })
+  const pool = new pg.Pool({ ...address, ssl: false, max: 1 })
+  t.after(() => pool.end())
+  const held = await pool.connect()
+  const queued = run(() => pool.query('SELECT 1'))
+  const untraced = pool.query('SELECT 2')
+  release(() => held.release())
+  await Promise.all([queued, untraced])
+  check(0)
+})
+
+test('pg preserves promise rejection, frozen callback configs and Query error events', async () => {
+  const { run, check } = capture('pg', pg)
+  const client = new pg.Client()
+  await client.end()
+  await run(async () => {
+    await assert.rejects(client.query('SELECT $1', ['private-value']), /closed/)
+    const { promise, resolve } = Promise.withResolvers()
+    const config = Object.freeze({ text: 'SELECT 1', callback(error) { resolve([this, error]) } })
+    assert.equal(client.query(config), undefined)
+    const [receiver, error] = await promise
+    assert.ok(receiver instanceof pg.Query)
+    assert.match(error.message, /closed/)
+    const query = new pg.Query('SELECT 2')
+    assert.equal(client.query(query), query)
+    assert.equal(query.listenerCount('error'), 0)
+    const [failure] = await once(query, 'error')
+    assert.match(failure.message, /closed/)
+  })
+  check(2, 2, 2)
+})
+
+function mysqlPeer(stream) {
+  const peer = mysql.createConnection({ stream, isServer: true, connectTimeout: 0 })
+  peer.serverHandshake({ protocolVersion: 10, serverVersion: '8.0.0', capabilityFlags: 0x88201,
+    characterSet: 45, connectionId: 37, statusFlags: 2,
+    authCallback(_client, accept) {
+      accept()
+      peer._resetSequenceId()
+    },
+  })
+  // mysql2's server API leaves command sequencing and QUIT to the caller.
+  peer.on('packet', () => peer._resetSequenceId())
+  peer.on('quit', () => peer.close())
+  peer.on('query', () => peer.writeOk({ affectedRows: 1 }))
+  peer.on('stmt_prepare', () => peer.writeError({ code: 1064, message: 'private-value' }))
+}
+
+test('mysql2/promise alone instruments queued pools and checked-out connections once', async t => {
+  const { run, release, check } = capture('mysql2/promise', mysqlPromise)
+  const pool = mysqlPromise.createPool({ ...await listen(t, mysqlPeer), connectionLimit: 1 })
+  t.after(() => pool.end())
+  const held = await pool.getConnection()
+  const queued = run(() => pool.query('SELECT ?', ['private-value']))
+  release(() => held.release())
+  const [result] = await queued
+  assert.equal(result.affectedRows, 1)
+  await run(() => assert.rejects(pool.execute('SELECT ?', [1]), { errno: 1064 }))
+  const connection = await pool.getConnection()
+  try {
+    await run(() => assert.rejects(connection.execute('SELECT ?', [undefined]), TypeError))
+  } finally {
+    connection.release()
+  }
+  check(0, 2, 2)
+})
+
+test('mysql2 preserves callback receivers, streams, synchronous throws and .promise()', async t => {
+  const { run, check } = capture('mysql2', mysql)
+  const connection = mysql.createConnection(await listen(t, mysqlPeer))
+  t.after(() => connection.end())
+  await once(connection, 'connect')
+  await run(async () => {
+    const { promise, resolve, reject } = Promise.withResolvers()
+    const command = connection.query({ sql: 'SELECT ?', values: ['private-value'] }, function (error, result) {
+      if (error) reject(error)
+      else resolve([this, result])
+    })
+    const [receiver, result] = await promise
+    assert.equal(receiver, command)
+    assert.equal(result.affectedRows, 1)
+    const stream = connection.query('SELECT 1').stream()
+    stream.resume()
+    await once(stream, 'end')
+    const execute = connection.execute('SELECT ?', [1])
+    assert.equal(execute.listenerCount('error'), 0)
+    const [error] = await once(execute.stream(), 'error')
+    assert.equal(error.errno, 1064)
+    assert.throws(() => connection.execute('SELECT ?', [undefined]), TypeError)
+    await connection.promise().query('SELECT 2')
+  })
+  check(0, 0, 2, 2, 0)
+})

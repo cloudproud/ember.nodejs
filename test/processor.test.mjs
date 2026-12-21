@@ -1,0 +1,86 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { traceClient } from '@cloudproud/ember-nodejs'
+import { openQueue } from '../dist/processor.js'
+import { Span, install } from '../dist/span.js'
+import { edge } from './edge.mjs'
+
+process.env.EMBER_SERVICE_NAME = 'shop'
+delete process.env.EMBER_KEY
+
+test('missing or invalid credentials never block startup or reach diagnostics', t => {
+  const logs = []
+  t.mock.method(console, 'warn', (...args) => logs.push(args.join(' ')))
+  assert.equal(openQueue(), undefined)
+  process.env.EMBER_KEY = 'emberkey1_private-value'
+  assert.equal(openQueue(), undefined)
+  assert.equal(logs.length, 1)
+  assert.doesNotMatch(logs[0], /private-value/)
+})
+
+test('an unprovisioned instance never sends raw capture; overload drops and flush is bounded', { timeout: 8000 }, async t => {
+  const platform = await edge(t, { missingKeys: true })
+  process.env.EMBER_KEY = platform.key
+  const queue = openQueue()
+  for (let i = 0; i < 8300; i++) new Span('request', 2).finish(queue)
+  const { queued, dropped } = queue.stats()
+  assert.ok(dropped > 0 && queued > 0)
+  assert.equal(dropped + queued, 8300)
+  await queue.shutdown()
+  assert.ok(platform.registrations.length >= 1)
+  assert.equal(platform.attempts.length, 0)
+  assert.deepEqual(queue.stats(), { accepted: 0, queued: 0, dropped: 8300 })
+})
+
+test('401 re-enrolls and resends identical sealed bytes; database selectors remain usable', async t => {
+  const platform = await edge(t, { refuseFirst: true })
+  process.env.EMBER_KEY = platform.key
+  const queue = openQueue()
+  const context = new AsyncLocalStorage()
+  install({ queue, context })
+  const failure = new Error('private-value')
+  const root = new Span('request', 2)
+  await context.run(root, async () => {
+    await assert.rejects(traceClient({ db: 'postgresql', operation: 'UPDATE', statement: 'private-value' }, async () => {
+      throw failure
+    }), error => error === failure)
+  })
+  await Promise.all([queue.forceFlush(), queue.forceFlush()])
+  assert.deepEqual(platform.registrations, ['shop', 'shop'])
+  assert.equal(platform.attempts.length, 2)
+  assert.deepEqual(platform.attempts[0], platform.attempts[1])
+  assert.deepEqual(queue.stats(), { accepted: 1, dropped: 0, queued: 0 })
+  const [stored] = platform.spans
+  assert.equal(stored.kind, 3)
+  assert.equal(stored.status, 2)
+  assert.equal(stored.parentSpanId.toString('base64'), root.spanId)
+  assert.deepEqual(stored.attributes.map(a => [a.key, a.value]), [
+    ['db.system.name', 'postgresql'], ['db.operation.name', 'UPDATE'],
+  ])
+  await queue.shutdown()
+})
+
+test('transient failure retains sealed bytes, then drains a second batch without losing spans', async t => {
+  const platform = await edge(t, { firstStatus: 503 })
+  process.env.EMBER_KEY = platform.key
+  const queue = openQueue()
+  for (let i = 0; i < 300; i++) new Span('request', 2).finish(queue)
+  await queue.shutdown()
+  assert.deepEqual(platform.registrations, ['shop'])
+  assert.equal(platform.attempts.length, 3)
+  assert.deepEqual(platform.attempts[0], platform.attempts[1])
+  assert.notEqual(platform.attempts[1].id, platform.attempts[2].id)
+  assert.equal(new Set(platform.spans.map(s => s.spanId.toString('hex'))).size, 300)
+  assert.deepEqual(queue.stats(), { accepted: 300, queued: 0, dropped: 0 })
+})
+
+test('never forwards a signed request across a redirect', async t => {
+  const platform = await edge(t, { firstStatus: 307 })
+  process.env.EMBER_KEY = platform.key
+  const queue = openQueue()
+  new Span('request', 2).finish(queue)
+  await queue.shutdown()
+  assert.equal(platform.attempts.length, 1)
+  assert.deepEqual(queue.stats(), { accepted: 0, queued: 0, dropped: 1 })
+})

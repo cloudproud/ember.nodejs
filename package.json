@@ -1,0 +1,40 @@
+{
+  "name": "@cloudproud/ember-nodejs",
+  "version": "0.1.0",
+  "description": "Automatic request, HTTP client and database tracing for Node.js services with Ember",
+  "license": "UNLICENSED",
+  "repository": "github:cloudproud/ember.nodejs",
+  "publishConfig": {
+    "access": "restricted"
+  },
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.3"
+  },
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./register": "./dist/register.js"
+  },
+  "scripts": {
+    "build": "tsc && node build.mjs",
+    "prepare": "npm run build",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "esbuild-wasm": "^0.28.2",
+    "express": "^5.1.0",
+    "fastify": "^5.12.10",
+    "ioredis": "^5.11.1",
+    "mongodb": "^7.10.1",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "protobufjs": "^8.8.1",
+    "typescript": "~5.9.3"
+  }
+}

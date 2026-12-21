@@ -1,0 +1,70 @@
+import { hostname } from 'node:os'
+import protobuf from 'protobufjs/light.js'
+import schema from './schema.json'
+
+const root = protobuf.Root.fromJSON(schema)
+const connection = root.lookupType('ember.v1.ConnectionKey')
+const registration = root.lookupType('ember.v1.InstanceRegistration')
+const registered = root.lookupType('ember.v1.InstanceRegistered')
+const capture = root.lookupType('ember.v1.CaptureBatch')
+const sealed = root.lookupType('ember.v1.SealedBatch')
+const traces = root.lookupType('opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest')
+
+export function decodeConnection(data: Uint8Array, allowHttp: boolean) {
+  const key = connection.decode(data) as unknown as {
+    platformUrl: string; credential: Uint8Array; enrollmentSeed?: Uint8Array; federated?: { tokenFile: string }
+  }
+  const url = new URL(key.platformUrl)
+  const local = /^127\./.test(url.hostname) && /^\d+(\.\d+){3}$/.test(url.hostname) || url.hostname === '[::1]'
+  if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && (local || allowHttp))) ||
+      url.username || url.password || /[?#]/.test(key.platformUrl) || key.credential.length !== 16) {
+    throw new Error('Invalid connection')
+  }
+  const credential = Buffer.from(key.credential).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.+)$/, '$1-$2-$3-$4-$5')
+  const tokenFile = key.federated?.tokenFile
+  if (key.federated
+      ? Object.hasOwn(key, 'enrollmentSeed') || !tokenFile || tokenFile.includes('\0') || Buffer.byteLength(tokenFile) > 4096
+      : key.enrollmentSeed?.length !== 32) {
+    throw new Error('Invalid enrollment')
+  }
+  return { base: url.href.replace(/\/+$/, ''), credential, seed: key.enrollmentSeed, tokenFile }
+}
+
+const host = hostname()
+const started = new Date().toISOString()
+
+export function registerBody(node: string, credential: string, publicKey: Uint8Array) {
+  const name = /^[!-~]{1,256}$/.test(host) ? host : 'unknown'
+  return registration.encode({
+    name, node, kind: 'service', credential, publicKey,
+    params: { sdk: 'nodejs', sdk_version: SDK_VERSION, host: name, pid: String(process.pid), started_at: started },
+  }).finish()
+}
+
+export function instanceId(data: Uint8Array) {
+  const { id } = registered.decode(data) as unknown as { id: string }
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)) throw new Error('Invalid registration')
+  return id
+}
+
+export function captureBody(service: string, batch: string[]) {
+  const spans = batch.map(item => JSON.parse(item))
+  const resource = { attributes: [{ key: 'service.name', value: { stringValue: service } }] }
+  const scopeSpans = [{ scope: { name: '@cloudproud/ember-nodejs' }, spans }]
+  const request = traces.fromObject({ resourceSpans: [{ resource, scopeSpans }] })
+  const otlp = traces.encode(request).finish()
+  return capture.encode({ items: [{ traces: { otlp } }] }).finish()
+}
+
+// Count only kept spans. Skip ciphertext and observations without decoding or copying them.
+export function sealedBatch(bytes: Uint8Array) {
+  const field = sealed.fields.spans.id
+  const reader = protobuf.Reader.create(bytes)
+  let count = 0
+  while (reader.pos < reader.len) {
+    const tag = reader.uint32()
+    if (tag >>> 3 === field) count++
+    reader.skipType(tag & 7)
+  }
+  return count
+}
