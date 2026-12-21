@@ -14,7 +14,7 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
    Keep the tarball in the private service repository if builders don't have GitHub access. Alternatively, `npm install github:cloudproud/ember.nodejs#v0.2.0` runs `prepare` on the build host. Neither method needs Rust or a runtime download.
 
-2. Set `EMBER_SERVICE_NAME` to your Ember service node (for example `shop`). Set `EMBER_KEY` to the complete `emberkey1_…` connection key using your secret manager. The key supplies the platform URL and enrollment credential. Use HTTPS and restart after rotating the key. Never commit it, log it or pass it on the command line.
+2. Set `EMBER_SERVICE_NAME` to your Ember service node (for example `shop`). Set `EMBER_KEY` to the complete `emberkey1_…` connection key using your secret manager. The key supplies the edge API URL (default for new keys: `https://edge.lab.ember.cloudproud.io`) and enrollment credential. Use HTTPS and restart after rotating the key. Never commit it, log it or pass it on the command line.
 
 3. Preload Ember before the service starts. This works with ES modules and CommonJS:
 
