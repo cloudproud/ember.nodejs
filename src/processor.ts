@@ -1,12 +1,12 @@
 import { Worker } from 'node:worker_threads'
 import { crc32 } from 'node:zlib'
 import type { Span } from './span.js'
-import { join } from 'node:path'
+import { worker } from './assets.js'
 
-export function openQueue() {
+export function openQueue(adapter?: { sdk: string; version: string; service?: string }) {
   const key = process.env.EMBER_KEY?.trim()
   if (!key) return
-  const service = process.env.EMBER_SERVICE_NAME
+  const service = process.env.EMBER_SERVICE_NAME ?? adapter?.service
   if (!service || !/^[A-Za-z0-9._-]{1,64}$/.test(service)) {
     console.warn('[Ember] Set EMBER_SERVICE_NAME to the enrolled service name; tracing disabled.')
     return
@@ -21,11 +21,13 @@ export function openQueue() {
     }
     // Don't inherit preloads or service secrets in the delivery worker.
     const data = Uint8Array.from(connection)
-    const worker = new Worker(join(__dirname, 'worker.cjs'), {
-      execArgv: [], env: {}, name: 'ember', transferList: [data.buffer],
-      workerData: { connection: data, service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1' },
-    })
-    return new Queue(worker)
+    return new Queue(new Worker(worker.program, {
+      eval: worker.eval, execArgv: [], env: {}, name: 'ember', transferList: [data.buffer],
+      workerData: {
+        connection: data, service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1',
+        sdk: adapter?.sdk, version: adapter?.version,
+      },
+    }))
   } catch {
     console.warn('[Ember] Cannot start the sensor worker; tracing disabled.')
   } finally {

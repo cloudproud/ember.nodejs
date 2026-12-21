@@ -50,7 +50,9 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     response.once('finish', complete)
     response.once('close', complete)
   })
+}
 
+export function observeClients(queue: Queue) {
   // Completion on a pooled socket can run in another request's context.
   const clients = new WeakMap<object, Span>()
   function start({ request }: ClientEvent) {

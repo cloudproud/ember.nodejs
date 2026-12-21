@@ -1,6 +1,6 @@
 {
   "name": "@cloudproud/ember-nodejs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Automatic request, HTTP client and database tracing for Node.js services with Ember",
   "license": "UNLICENSED",
   "repository": "github:cloudproud/ember.nodejs",
@@ -18,7 +18,11 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": "./dist/index.js",
-    "./register": "./dist/register.js"
+    "./register": "./dist/register.js",
+    "./framework": {
+      "types": "./dist/framework.d.ts",
+      "import": "./dist/framework.mjs"
+    }
   },
   "scripts": {
     "build": "tsc && node build.mjs",

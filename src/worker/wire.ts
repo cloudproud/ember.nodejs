@@ -1,4 +1,5 @@
 import { hostname } from 'node:os'
+import { workerData } from 'node:worker_threads'
 import protobuf from 'protobufjs/light.js'
 import schema from './schema.json'
 
@@ -30,6 +31,7 @@ export function decodeConnection(data: Uint8Array, allowHttp: boolean) {
   return { base: url.href.replace(/\/+$/, ''), credential, seed: key.enrollmentSeed, tokenFile }
 }
 
+const { sdk = 'nodejs', version = SDK_VERSION } = workerData
 const host = hostname()
 const started = new Date().toISOString()
 
@@ -37,7 +39,7 @@ export function registerBody(node: string, credential: string, publicKey: Uint8A
   const name = /^[!-~]{1,256}$/.test(host) ? host : 'unknown'
   return registration.encode({
     name, node, kind: 'service', credential, publicKey,
-    params: { sdk: 'nodejs', sdk_version: SDK_VERSION, host: name, pid: String(process.pid), started_at: started },
+    params: { sdk, sdk_version: version, host: name, pid: String(process.pid), started_at: started },
   }).finish()
 }
 
@@ -50,7 +52,7 @@ export function instanceId(data: Uint8Array) {
 export function captureBody(service: string, batch: string[]) {
   const spans = batch.map(item => JSON.parse(item))
   const resource = { attributes: [{ key: 'service.name', value: { stringValue: service } }] }
-  const scopeSpans = [{ scope: { name: '@cloudproud/ember-nodejs' }, spans }]
+  const scopeSpans = [{ scope: { name: `@cloudproud/ember-${sdk}` }, spans }]
   const request = traces.fromObject({ resourceSpans: [{ resource, scopeSpans }] })
   const otlp = traces.encode(request).finish()
   return capture.encode({ items: [{ traces: { otlp } }] }).finish()

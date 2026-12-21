@@ -1,20 +1,16 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { observeDatabases } from './drivers.js'
+import { active, sensor, start } from './framework.js'
 import { observeHttp } from './http.js'
-import { openQueue } from './processor.js'
-import { active, install, sensor, Span } from './span.js'
+
+export { traceClient } from './framework.js'
 
 /** Start once per process or worker. Enrollment runs in the background. */
 export function register() {
-  if (sensor()) return
-  const queue = openQueue()
-  if (!queue) return
-  const context = new AsyncLocalStorage<Span>()
-  install({ queue, context })
-  observeHttp(queue, context)
-  observeDatabases(createRequire(resolve(process.argv[1] || 'package.json')))
+  const current = start()
+  if (!current) return
+  observeHttp(current.queue, current.context)
+  current.observeDatabases(createRequire(resolve(process.argv[1] || 'package.json')))
   process.once('beforeExit', flush)
 }
 
@@ -32,32 +28,4 @@ export function getStats() {
 /** Wait up to four seconds for already queued spans. Use at shutdown, not per request. */
 export async function flush() {
   await sensor()?.queue.forceFlush()
-}
-
-type Client = { db: string; operation: string } | { rpc: string }
-const selector = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
-
-/** Trace an async database or RPC call with static selectors. Never pass a query or arguments. */
-export async function traceClient<T>(client: Client, run: () => Promise<T>): Promise<T> {
-  const parent = active()
-  if (!parent) return run()
-  const span = new Span('client', 3, parent)
-  if ('db' in client) {
-    if (!selector.test(client.db) || !selector.test(client.operation)) return run()
-    span.text('db.system.name', client.db)
-    span.text('db.operation.name', client.operation)
-  } else {
-    if (!selector.test(client.rpc)) return run()
-    span.text('rpc.system.name', client.rpc)
-  }
-  const { queue, context } = sensor()!
-  let failed = false
-  try {
-    return await context.run(span, run)
-  } catch (error) {
-    failed = true
-    throw error
-  } finally {
-    span.finish(queue, failed)
-  }
 }

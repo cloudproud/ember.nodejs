@@ -44,7 +44,7 @@ function now() {
   return String(epoch + ticks)
 }
 
-type Attribute = { key: string; value: { stringValue: string } | { intValue: string } }
+type Attribute = { key: string; value: { stringValue: string } | { intValue: string } | { boolValue: boolean } }
 
 // The worker encodes this bounded record in the local protobuf format expected
 // by edge_core. Only structural labels belong here; never retain an HTTP object.
@@ -58,7 +58,7 @@ export class Span {
   endTimeUnixNano?: string
   status = { code: 0 }
 
-  constructor(readonly name: string, readonly kind: 2 | 3, parent?: Parent) {
+  constructor(public name: string, readonly kind: 1 | 2 | 3, parent?: Parent) {
     this.traceId = parent?.traceId ?? randomBytes(16).toString('base64')
     this.parentSpanId = parent?.spanId
     // A SERVER span with a parent starts a new invocation across the network.

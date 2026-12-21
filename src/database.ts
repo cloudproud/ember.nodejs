@@ -3,6 +3,7 @@ import { normalize } from './sql.js'
 
 type Method<T> = (this: T, ...args: unknown[]) => unknown
 const wrapped = new WeakSet<object>()
+let depth = 0
 
 // A driver's optional promise entry point and callback API can share or
 // inherit a prototype. Never wrap the same implementation twice.
@@ -11,8 +12,18 @@ export function patch<T = unknown>(target: object | undefined, name: string, wra
   const original = Reflect.get(target, name)
   if (typeof original !== 'function' || wrapped.has(original)) return
   const method = wrap(original)
-  wrapped.add(method)
-  Reflect.set(target, name, method)
+  function dispatch(this: T, ...args: unknown[]) {
+    depth++
+    try { return method.apply(this, args) } finally { depth-- }
+  }
+  wrapped.add(dispatch)
+  Reflect.set(target, name, dispatch)
+}
+
+// A bundled driver can emit diagnostics without exposing its prototype to
+// Node. Ignore synchronous notifications already covered by an installed hook.
+export function insideDriver() {
+  return depth !== 0
 }
 
 interface Query {

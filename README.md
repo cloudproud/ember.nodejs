@@ -4,11 +4,15 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
 ## Connect
 
-1. Install with GitHub access to this private repository:
+1. Install the prebuilt package with read access to this private GitHub repository. The public npm registry is not used for Ember.
 
    ```sh
-   npm install github:cloudproud/ember.nodejs#v0.1.0
+   mkdir -p vendor
+   gh release download v0.2.0 --repo cloudproud/ember.nodejs --pattern cloudproud-ember-nodejs-0.2.0.tgz --dir vendor
+   npm install ./vendor/cloudproud-ember-nodejs-0.2.0.tgz
    ```
+
+   Keep the tarball in the private service repository if builders don't have GitHub access. Alternatively, `npm install github:cloudproud/ember.nodejs#v0.2.0` runs `prepare` on the build host. Neither method needs Rust or a runtime download.
 
 2. Set `EMBER_SERVICE_NAME` to your Ember service node (for example `shop`). Set `EMBER_KEY` to the complete `emberkey1_…` connection key using your secret manager. The key supplies the platform URL and enrollment credential. Use HTTPS and restart after rotating the key. Never commit it, log it or pass it on the command line.
 
@@ -53,6 +57,20 @@ Requests never wait for the platform. The in-memory queue holds at most 4 MiB or
 
 ## Development
 
-Run `npm ci` and `make test`. Tests use real Node services, drivers and an isolated local receiver with disposable keys. Git installation runs `prepare`; builders without repository access can install a tarball produced with `npm pack` in an authenticated checkout. Keep the package external to service bundlers so Node can load its worker and WASM files.
+Run `npm ci --ignore-scripts` and `make test package` with Node.js 22.3+ and Make. Tests use real Node services, drivers and an isolated local receiver with disposable keys. `make package` produces a self-contained npm tarball. Keep the ordinary package external to service bundlers so Node can load its worker and WASM files.
 
-The producer, SQL parser and driver adapters are based on `cloudproud/ember.nextjs` at `4a3a65c`. To refresh the checked-in WASM and protobuf inputs, use `make core EMBER_DIR=/path/to/ember-v1` with a matching Ember checkout and the Rust `wasm32-wasip1` target. Ordinary installs don't need Rust.
+Framework adapters such as `cloudproud/ember.nextjs` use the ESM `@cloudproud/ember-nodejs/framework` entry point instead of the preload. It embeds the same worker and SQL parser for bundlers. The adapter owns incoming requests and framework hooks; this SDK owns async context, client tracing, drivers, queuing and delivery. Use one registration path per process.
+
+### Runtime and releases
+
+`make core` refreshes the checked-in worker WASM, SQL WASM and protobuf schema from the pinned public `cloudproud/ember.runtime` release. `make check-runtime` does the same and fails if the generated files differ. To upgrade:
+
+```sh
+make runtime-update VERSION=vX.Y.Z
+make core
+make test package
+```
+
+Review and commit `runtime.version`, `runtime.sha256` and the generated inputs together. Set `RUNTIME_SOURCE` to an absolute release directory for local builds. No private Ember source checkout is required.
+
+Pull requests test Node.js 24. Main and `v*` releases test 22 and 24. Bump `package.json` and the lockfile together, then tag the corresponding SDK version, independent of the runtime version. The release workflow attaches the tested `.tgz` to the private GitHub release. Release Node before updating the Next.js adapter's SDK pin.

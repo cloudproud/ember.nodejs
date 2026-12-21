@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import type * as WasiModule from 'node:wasi'
+import { sqlBytes } from './assets.js'
 
 interface Parser extends WebAssembly.Exports {
   memory: WebAssembly.Memory
@@ -12,9 +10,9 @@ const limit = 8192
 let parser: Parser | undefined
 
 function open() {
-  const { WASI } = require('node:wasi') as typeof WasiModule
+  const { WASI } = process.getBuiltinModule('node:wasi')!
   const wasi = new WASI({ version: 'preview1', returnOnExit: true })
-  const module = new WebAssembly.Module(readFileSync(join(__dirname, 'sql.wasm')))
+  const module = new WebAssembly.Module(sqlBytes())
   const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi.wasiImport })
   wasi.initialize(instance)
   return instance.exports as Parser
