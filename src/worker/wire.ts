@@ -10,14 +10,16 @@ const capture = root.lookupType('ember.v1.CaptureBatch')
 const sealed = root.lookupType('ember.v1.SealedBatch')
 const traces = root.lookupType('opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest')
 
-export function decodeConnection(data: Uint8Array, allowHttp: boolean) {
+// An explicit API URL replaces only the key's platform URL and passes the same checks.
+export function decodeConnection(data: Uint8Array, allowHttp: boolean, apiUrl?: string) {
   const key = connection.decode(data) as unknown as {
     platformUrl: string; credential: Uint8Array; enrollmentSeed?: Uint8Array; federated?: { tokenFile: string }
   }
-  const url = new URL(key.platformUrl)
+  const platformUrl = apiUrl || key.platformUrl
+  const url = new URL(platformUrl)
   const local = /^127\./.test(url.hostname) && /^\d+(\.\d+){3}$/.test(url.hostname) || url.hostname === '[::1]'
   if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && (local || allowHttp))) ||
-      url.username || url.password || /[?#]/.test(key.platformUrl) || key.credential.length !== 16) {
+      url.username || url.password || /[?#]/.test(platformUrl) || key.credential.length !== 16) {
     throw new Error('Invalid connection')
   }
   const credential = Buffer.from(key.credential).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.+)$/, '$1-$2-$3-$4-$5')

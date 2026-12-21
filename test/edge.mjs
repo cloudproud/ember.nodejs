@@ -57,7 +57,7 @@ function signed(req, body, id, key) {
   assert.ok(verify(null, Buffer.from(base), key, Buffer.from(h.signature.slice(6, -1), 'base64')))
 }
 
-export async function edge(t, { refuseFirst = false, missingKeys = false, firstStatus } = {}) {
+export async function edge(t, { refuseFirst = false, missingKeys = false, firstStatus, keyUrl } = {}) {
   const credential = randomUUID()
   const node = randomUUID()
   const hash = randomBytes(32)
@@ -114,10 +114,10 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
   t.after(() => { server.close(); server.closeAllConnections() })
   const seed = Buffer.from(enrollment.privateKey.export({ format: 'jwk' }).d, 'base64url')
   const bytes = schema.lookupType('Key').encode({
-    url: `http://127.0.0.1:${server.address().port}`, credential: Buffer.from(credential.replaceAll('-', ''), 'hex'), seed,
+    url: keyUrl ?? `http://127.0.0.1:${server.address().port}`, credential: Buffer.from(credential.replaceAll('-', ''), 'hex'), seed,
   }).finish()
   const checksum = Buffer.alloc(4)
   checksum.writeUInt32BE(crc32(bytes))
   const key = `emberkey1_${Buffer.concat([bytes, checksum]).toString('base64url')}`
-  return { key, spans, registrations, attempts }
+  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, registrations, attempts }
 }

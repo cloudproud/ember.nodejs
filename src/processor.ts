@@ -3,9 +3,15 @@ import { crc32 } from 'node:zlib'
 import type { Span } from './span.js'
 import { join } from 'node:path'
 
-export function openQueue() {
+export interface Options {
+  /** Edge API URL replacing the key's platform URL. Defaults to `EMBER_API_URL`. */
+  apiUrl?: string
+}
+
+export function openQueue(options: Options = {}) {
   const key = process.env.EMBER_KEY?.trim()
   if (!key) return
+  const apiUrl = (options.apiUrl ?? process.env.EMBER_API_URL)?.trim() || undefined
   const service = process.env.EMBER_SERVICE_NAME
   if (!service || !/^[A-Za-z0-9._-]{1,64}$/.test(service)) {
     console.warn('[Ember] Set EMBER_SERVICE_NAME to the enrolled service name; tracing disabled.')
@@ -23,7 +29,7 @@ export function openQueue() {
     const data = Uint8Array.from(connection)
     const worker = new Worker(join(__dirname, 'worker.cjs'), {
       execArgv: [], env: {}, name: 'ember', transferList: [data.buffer],
-      workerData: { connection: data, service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1' },
+      workerData: { connection: data, service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1', apiUrl },
     })
     return new Queue(worker)
   } catch {

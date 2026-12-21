@@ -84,3 +84,32 @@ test('never forwards a signed request across a redirect', async t => {
   assert.equal(platform.attempts.length, 1)
   assert.deepEqual(queue.stats(), { accepted: 0, queued: 0, dropped: 1 })
 })
+
+test('apiUrl replaces the key URL, beats EMBER_API_URL, and an invalid one refuses to start', async t => {
+  const keyed = await edge(t)
+  const override = await edge(t, { keyUrl: 'http://127.0.0.1:1' })
+  process.env.EMBER_KEY = override.key
+  process.env.EMBER_API_URL = 'https://invalid.example?private-value'
+  let queue = openQueue({ apiUrl: ` ${override.url} ` })
+  new Span('request', 2).finish(queue)
+  await queue.shutdown()
+  assert.deepEqual(override.registrations, ['shop'])
+
+  process.env.EMBER_KEY = keyed.key
+  process.env.EMBER_API_URL = ' '
+  queue = openQueue()
+  new Span('request', 2).finish(queue)
+  await queue.shutdown()
+  assert.deepEqual(keyed.registrations, ['shop'])
+
+  process.env.EMBER_API_URL = `${keyed.url}?query`
+  const logs = []
+  t.mock.method(console, 'warn', (...args) => logs.push(args.join(' ')))
+  queue = openQueue()
+  new Span('request', 2).finish(queue)
+  await queue.shutdown()
+  delete process.env.EMBER_API_URL
+  assert.deepEqual(keyed.registrations, ['shop'])
+  assert.deepEqual(queue.stats(), { accepted: 0, queued: 0, dropped: 1 })
+  assert.ok(logs.every(line => !line.includes(keyed.key)))
+})

@@ -14,8 +14,8 @@ interface Instance extends Signer {
   producer: Producer
 }
 
-const { connection, service, allowHttp } = workerData as { connection: Uint8Array; service: string; allowHttp: boolean }
-const { base, credential, seed, tokenFile } = decodeConnection(connection, allowHttp)
+const { connection, service, allowHttp, apiUrl } = workerData as { connection: Uint8Array; service: string; allowHttp: boolean; apiUrl?: string }
+const { base, credential, seed, tokenFile } = decodeConnection(connection, allowHttp, apiUrl)
 
 function enrollmentKey(): Signer | undefined {
   if (tokenFile) return
