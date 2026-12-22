@@ -7,7 +7,7 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 1. Install with GitHub access to this private repository:
 
    ```sh
-   npm install github:cloudproud/ember.nodejs#v0.1.0
+   npm install github:cloudproud/ember.nodejs#v0.2.0
    ```
 
 2. Set `EMBER_SERVICE_NAME` to your Ember service node (for example `shop`). Set `EMBER_KEY` to the complete `emberkey1_…` connection key using your secret manager. The key supplies the platform URL and enrollment credential. Use HTTPS and restart after rotating the key. Never commit it, log it or pass it on the command line. To use a different edge API than the key's platform URL, set `EMBER_API_URL` to its absolute `https` URL (e.g. `https://edge.lab.ember.cloudproud.io`) or pass `register({ apiUrl })`; the option beats the variable, empty uses the key's URL, and an invalid URL leaves the sensor inactive.
@@ -69,7 +69,7 @@ Its database, HTTP and `traceClient` calls attach to the job as they do to a req
 
 ## Delivery
 
-A worker registers with `/v1/instances`, uses Ember's WebAssembly core to redact and seal spans locally, and sends signed batches to `/v1/capture`. Route templates, job names, service names, methods and database/RPC selectors are readable, and so are the status and size of opt-in HTTP events. Peer addresses and normalized SQL templates are hashed in the redacted data. No plaintext fallback. Node may print an experimental WASI warning.
+A worker registers with `/v1/instances`, uses Ember's WebAssembly core to redact and seal spans locally, and sends signed batches to `/v1/capture`. Route templates, job and step names, service names, methods, response status codes and database/RPC selectors are readable, and so are the status and size of opt-in HTTP events. Peer addresses and normalized SQL templates are hashed in the redacted data. No plaintext fallback. Node may print an experimental WASI warning.
 
 Requests never wait for the platform. The in-memory queue holds at most 4 MiB or 8192 spans and events including in-flight work. Full queues drop new ones. Transient retries reuse sealed bytes and the idempotency key. A natural Node exit triggers a bounded flush. On graceful shutdown, stop serving, then `await flush()` from the package to wait up to four seconds for queued spans. Forced termination can lose spans. The SDK does not install signal handlers.
 
