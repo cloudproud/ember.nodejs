@@ -75,6 +75,8 @@ Requests never wait for the platform. The in-memory queue holds at most 4 MiB or
 
 ## Development
 
-Run `npm ci` and `make test`. Tests use real Node services, drivers and an isolated local receiver with disposable keys. Git installation runs `prepare`; builders without repository access can install a tarball produced with `npm pack` in an authenticated checkout. Keep the package external to service bundlers so Node can load its worker and WASM files.
+Run `npm ci` and `make lint test`. Tests use real Node services, drivers and an isolated local receiver with disposable keys. Git installation runs `prepare`; builders without repository access can install a tarball produced with `npm pack` in an authenticated checkout. Keep the package external to service bundlers so Node can load its worker and WASM files.
 
-The producer, SQL parser and driver adapters are based on `cloudproud/ember.nextjs` at `4a3a65c`. To refresh the checked-in WASM and protobuf inputs, use `make core EMBER_DIR=/path/to/ember-v1` with a matching Ember checkout and the Rust `wasm32-wasip1` target. Ordinary installs don't need Rust.
+The producer, SQL parser and driver adapters are based on `cloudproud/ember.nextjs` at `4a3a65c`. The checked-in WASM and protobuf inputs come from the [Ember runtime](https://github.com/cloudproud/ember.runtime/releases) pinned by `runtime.version` and `runtime.sha256`. To update them, run `make runtime-update VERSION=vX.Y.Z` with Cosign installed, then `make core`, and commit the pins and inputs together. `make check-runtime` fails when they differ. Set `RUNTIME_SOURCE` to the absolute path of a local release directory to use its files instead of downloading them.
+
+Pushing a `vX.Y.Z` tag that matches `package.json` creates the GitHub release once the tests pass, with the npm tarball and `SHA256SUMS`.
