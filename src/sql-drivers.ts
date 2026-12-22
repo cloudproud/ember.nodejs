@@ -64,6 +64,19 @@ function watch(command: EventEmitter, finish: Finish, connection?: EventEmitter)
   pending?.add(error)
 }
 
+// A unix socket's path is the server's address, without a port.
+function peer(connection: Connection, pg: boolean) {
+  const { host, port, socketPath, database } = connection.config ?? connection
+  const id = pg ? connection.processID : connection.threadId
+  return {
+    system: pg ? 'postgresql' as const : 'mysql' as const,
+    host: !pg && socketPath || host,
+    port: !pg && socketPath ? undefined : port,
+    database,
+    connectionId: typeof id === 'number' ? id : undefined,
+  }
+}
+
 // Both mysql2 entry points share BaseConnection. Install there once, even
 // when the first client observed is a subclass checked out from a pool.
 const connections = new WeakSet<object>()
@@ -71,6 +84,7 @@ function instrumentConnection(proto: object | undefined, pg: boolean) {
   while (proto && !Object.hasOwn(proto, 'query')) proto = Object.getPrototypeOf(proto)
   if (!proto || connections.has(proto)) return
   connections.add(proto)
+  if (pg) instrumentConnect(proto)
   for (const method of pg ? ['query'] : ['query', 'execute']) {
     patch<Connection>(proto, method, original => function (...args) {
       if (!this || !active()) return original.apply(this, args)
@@ -79,17 +93,7 @@ function instrumentConnection(proto: object | undefined, pg: boolean) {
       // invoke accessors or look at values, even for named placeholders.
       const sql = typeof input === 'string' ? input
         : input && Object.getOwnPropertyDescriptor(input, pg ? 'text' : 'sql')?.value
-      const config = this.config ?? this
-      const id = pg ? this.processID : this.threadId
-      const socket = pg ? typeof config.host === 'string' && config.host.startsWith('/') : config.socketPath
-      const finish = startDatabase({
-        system: pg ? 'postgresql' : 'mysql',
-        sql: typeof sql === 'string' ? sql : undefined,
-        host: socket ? undefined : config.host,
-        port: socket ? undefined : config.port,
-        database: config.database,
-        connectionId: typeof id === 'number' ? id : undefined,
-      })
+      const finish = startDatabase({ ...peer(this, pg), sql: typeof sql === 'string' ? sql : undefined })
       if (!finish) return original.apply(this, args)
 
       try {
@@ -135,12 +139,35 @@ function instrumentConnection(proto: object | undefined, pg: boolean) {
   }
 }
 
-function instrumentPool(proto: object | undefined, pg: boolean) {
-  const method = pg ? 'connect' : 'getConnection'
-  patch(proto, method, original => function (...args) {
+// Queries never start on a connection that failed. Record only the failure:
+// successful connects depend on the pool, not on the request.
+function instrumentConnect(proto: object) {
+  patch<Connection>(proto, 'connect', original => function (...args) {
+    const finish = active() && startDatabase(peer(this, true))
+    if (!finish) return original.apply(this, args)
     const callback = args[0]
     if (isCallback(callback)) {
+      args[0] = function (this: unknown, ...result: unknown[]) {
+        if (result[0]) finish(true)
+        return callback.apply(this, result)
+      }
+      return original.apply(this, args)
+    }
+    return (original.apply(this, args) as Promise<unknown>).catch((error: unknown) => {
+      finish(true)
+      throw error
+    })
+  })
+}
+
+function instrumentPool(proto: object | undefined, pg: boolean) {
+  const method = pg ? 'connect' : 'getConnection'
+  patch<{ config: { connectionConfig: Peer } }>(proto, method, original => function (...args) {
+    const callback = args[0]
+    if (isCallback(callback)) {
+      const pool = this
       args[0] = bind(pg ? callback : function (this: unknown, ...result: unknown[]) {
+        if (result[0]) startDatabase(peer(pool.config.connectionConfig as Connection, false))?.(true)
         if (result[1]) instrumentConnection(Object.getPrototypeOf(result[1]), false)
         return callback.apply(this, result)
       })

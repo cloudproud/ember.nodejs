@@ -43,7 +43,8 @@ export function startDatabase(details: Query) {
   const { system, sql, host, port, database, connectionId } = details
   span.text('db.system.name', system)
   const normalized = sql ? normalize(sql, system === 'mysql') : undefined
-  const op = normalized?.verb ?? details.operation
+  // The leading keyword of a statement too long to parse is still its operation.
+  const op = normalized?.verb ?? details.operation ?? (sql && /^[\s(]*([a-z]+)\b/i.exec(sql)?.[1])
   if (typeof op === 'string' && op.length <= 32 && commands.has(op.toUpperCase())) {
     span.text('db.operation.name', op.toUpperCase())
     if (normalized?.template) span.text('db.query.template', normalized.template)

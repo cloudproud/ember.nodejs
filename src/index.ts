@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { observeDatabases } from './drivers.js'
+import { observeModules } from './drivers.js'
 import { observeHttp } from './http.js'
 import { openQueue, type Options } from './processor.js'
 import { active, install, sensor, Span } from './span.js'
@@ -16,7 +16,7 @@ export function register(options: Options = {}) {
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context })
   observeHttp(queue, context)
-  observeDatabases(createRequire(resolve(process.argv[1] || 'package.json')))
+  observeModules(createRequire(resolve(process.argv[1] || 'package.json')))
   process.once('beforeExit', flush)
 }
 
@@ -36,18 +36,21 @@ export async function flush() {
   await sensor()?.queue.forceFlush()
 }
 
-type Client = { db: string; operation: string } | { rpc: string }
+type Client = { db: string; operation: string } | { rpc: string } | { queue: string }
 const selector = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
 
-/** Trace an async database or RPC call with static selectors. Never pass a query or arguments. */
+/** Trace an async database call, RPC or queue publish with static selectors. Never pass a query or arguments. */
 export async function traceClient<T>(client: Client, run: () => Promise<T>): Promise<T> {
   const parent = active()
   if (!parent) return run()
-  const span = new Span('client', 3, parent)
+  const span = new Span('client', 'queue' in client ? 4 : 3, parent)
   if ('db' in client) {
     if (!selector.test(client.db) || !selector.test(client.operation)) return run()
     span.text('db.system.name', client.db)
     span.text('db.operation.name', client.operation)
+  } else if ('queue' in client) {
+    if (!selector.test(client.queue)) return run()
+    span.text('messaging.system', client.queue)
   } else {
     if (!selector.test(client.rpc)) return run()
     span.text('rpc.system.name', client.rpc)

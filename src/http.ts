@@ -1,9 +1,11 @@
 import type { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
+import type { EventEmitter } from 'node:events'
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
 import type { FastifyInstance } from 'fastify'
+import { expressRoute } from './express.js'
 import type { Queue } from './processor.js'
-import { active, remoteParent, Span } from './span.js'
+import { active, remoteParent, routePattern, Span } from './span.js'
 
 interface ServerEvent {
   request: IncomingMessage & { route?: { path?: unknown; stack?: unknown } }
@@ -22,11 +24,30 @@ function listen<T>(channel: string, handler: (event: T) => void) {
   })
 }
 
+// Node 24 delivers a body's later chunks and the end of a slow response outside
+// the request's context. Restore it for listeners that have none.
+function keepContext(emitter: EventEmitter, context: AsyncLocalStorage<Span>, root: Span) {
+  const emit = emitter.emit
+  emitter.emit = function (...args) {
+    return context.getStore() ? emit.apply(this, args) : context.run(root, () => emit.apply(this, args))
+  }
+}
+
+// A ClientRequest doesn't expose its port. Node's Host header names one that isn't
+// the default; for a service's own Host header, use the connected socket.
+function peer(span: Span, request: ClientRequest) {
+  const { host, protocol, socketPath } = request as ClientRequest & { socketPath?: string }
+  if (socketPath) return
+  const target = URL.parse(`${protocol}//${request.getHeader('host')}`)
+  const same = target?.hostname.replace(/^\[|\]$/g, '') === host.replace(/^\[|\]$/g, '').toLowerCase()
+  span.peer(host, protocol, same ? Number(target?.port) : request.socket?.remotePort)
+}
+
 export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
   const routes = new WeakMap<IncomingMessage, string>()
   listen<{ fastify: FastifyInstance }>('fastify.initialization', ({ fastify }) => {
     fastify.addHook('onRequest', (request, _reply, done) => {
-      const template = request.routeOptions?.url
+      const template = routePattern(request.routeOptions?.url)
       if (template) routes.set(request.raw, template)
       done()
     })
@@ -37,13 +58,16 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     const root = new Span('request', 2, typeof header === 'string' ? remoteParent(header) : undefined)
     root.method(request.method)
     context.enterWith(root)
+    keepContext(request, context, root)
+    keepContext(response, context, root)
     function complete() {
       if (root.endTimeUnixNano) return
-      // Express exposes the matched template here. baseUrl can contain
-      // resolved route parameters; never use it, originalUrl or url.
+      // Without a hooked Router, Express still exposes the template relative to its
+      // mount here. baseUrl can contain resolved route parameters; never use it,
+      // originalUrl or url.
       try {
         const route = request.route
-        root.route(Array.isArray(route?.stack) ? route.path : routes.get(request))
+        root.route(expressRoute(request) ?? (Array.isArray(route?.stack) ? routePattern(route.path) : routes.get(request)))
       } catch { /* a framework may expose route through an accessor */ }
       root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
     }
@@ -62,7 +86,6 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
       const origin = typeof request.origin === 'string' ? URL.parse(request.origin) : request.origin
       if (origin) span.peer(origin.hostname, origin.protocol, Number(origin.port))
     } else {
-      span.peer(request.host, request.protocol, request.socket?.remotePort)
       request.once('close', () => end({ request }))
     }
     clients.set(request, span)
@@ -71,6 +94,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     const span = clients.get(request)
     if (!span || (response?.statusCode && response.statusCode < 200 && response.statusCode !== 101)) return
     clients.delete(request)
+    if (!('origin' in request)) peer(span, request)
     span.finish(queue, !response, response?.statusCode)
   }
   listen('undici:request:create', start)

@@ -17,6 +17,7 @@ function capture(name, driver) {
   const root = new Span('request', 2)
   return {
     run: fn => context.run(root, fn),
+    spans,
     release: fn => context.run(new Span('another request', 2), fn),
     check(...statuses) {
       assert.deepEqual(spans.map(span => span.status.code), statuses)
@@ -136,4 +137,40 @@ test('mysql2 preserves callback receivers, streams, synchronous throws and .prom
     await connection.promise().query('SELECT 2')
   })
   check(0, 0, 2, 2, 0)
+})
+
+const attributes = span => Object.fromEntries(span.attributes.map(a => [a.key, Object.values(a.value)[0]]))
+
+test('a failed connect is a failed database call of the request, a successful one is not a span', async t => {
+  const refuse = await listen(t, socket => socket.destroy())
+  const postgres = capture('pg', pg)
+  const pool = new pg.Pool({ ...refuse, database: 'shop', ssl: false })
+  t.after(() => pool.end())
+  await postgres.run(() => assert.rejects(pool.query('SELECT 1')))
+  await postgres.run(() => assert.rejects(new pg.Client({ ...refuse, database: 'shop' }).connect()))
+  postgres.check(2, 2)
+  const maria = capture('mysql2', mysql)
+  const connections = mysqlPromise.createPool({ ...refuse, database: 'shop' })
+  t.after(() => connections.end())
+  await maria.run(() => assert.rejects(connections.query('SELECT 1')))
+  maria.check(2)
+  for (const span of [...postgres.spans, ...maria.spans]) {
+    assert.equal(attributes(span)['server.port'], String(refuse.port))
+    assert.equal(attributes(span)['db.namespace'], 'shop')
+  }
+})
+
+test('unix sockets are the server address', async () => {
+  const { run, spans } = capture('pg', pg)
+  const client = new pg.Client({ host: '/var/run/postgresql', port: 5433 })
+  await client.end()
+  await run(() => assert.rejects(client.query('SELECT 1')))
+  assert.equal(attributes(spans[0])['server.address'], '/var/run/postgresql')
+  assert.equal(attributes(spans[0])['server.port'], '5433')
+  const maria = capture('mysql2', mysql)
+  const pool = mysqlPromise.createPool({ socketPath: '/nonexistent/ember.sock' })
+  await maria.run(() => assert.rejects(pool.query('SELECT 1')))
+  await pool.end()
+  assert.equal(attributes(maria.spans[0])['server.address'], '/nonexistent/ember.sock')
+  assert.equal(attributes(maria.spans[0])['server.port'], undefined)
 })

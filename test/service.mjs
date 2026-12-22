@@ -10,9 +10,11 @@ let server
 if (framework === 'express') {
   const { default: express } = await import('express')
   const app = express()
+  const orders = express.Router()
+  app.use('/orders', orders)
   const both = Promise.withResolvers()
   let requests = 0
-  app.post('/orders/:id', express.text(), async (req, res) => {
+  orders.post('/:id', express.text(), async (req, res) => {
     if (++requests === 2) both.resolve()
     await both.promise
     const url = `http://127.0.0.1:${upstream}/private-value`

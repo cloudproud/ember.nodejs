@@ -17,6 +17,8 @@ function capture(name, driver) {
   return { context, spans }
 }
 
+const field = (span, key) => Object.values(span.attributes.find(a => a.key === key)?.value ?? {})[0]
+
 function checkFailures(spans, system, parents) {
   assert.deepEqual(spans.map(span => span.parentSpanId).sort(), parents.map(parent => parent.spanId).sort())
   for (const span of spans) {
@@ -54,6 +56,7 @@ test('MongoDB traces cursor execution, not creation, and delegated calls only on
     }
   })
   checkFailures(spans, 'mongodb', Array(6).fill(request))
+  assert.equal(field(spans[4], 'db.operation.name'), 'INSERT')
 })
 
 test('ioredis preserves the command promise, callback error and pipeline results', async () => {
@@ -91,4 +94,20 @@ test('ioredis auto-pipelining keeps concurrent requests separate even on shared 
     assert.rejects(client.get('private-other'), /Connection is closed/),
   ])
   checkFailures(spans, 'redis', [a, b])
+})
+
+test('MongoDB SRV names and Redis Cluster seeds identify the server', async () => {
+  const mongodb = capture('mongodb', mongo)
+  const client = new mongo.MongoClient('mongodb+srv://cluster.private.example/shop')
+  await client.close()
+  await mongodb.context.run(new Span('request', 2), () => assert.rejects(client.db().collection('orders').insertOne({})))
+  assert.equal(field(mongodb.spans[0], 'server.address'), 'cluster.private.example')
+  assert.equal(field(mongodb.spans[0], 'server.port'), '27017')
+  const redis = capture('ioredis', Redis)
+  for (const seed of ['redis://127.0.0.1:7001', { host: '127.0.0.1', port: 7001 }]) {
+    const cluster = new Redis.Cluster([seed], { lazyConnect: true, enableOfflineQueue: false })
+    await redis.context.run(new Span('request', 2), () => assert.rejects(cluster.get('private-key')))
+    cluster.disconnect()
+  }
+  assert.deepEqual(redis.spans.map(s => [field(s, 'server.address'), field(s, 'server.port')]), Array(2).fill(['127.0.0.1', '7001']))
 })

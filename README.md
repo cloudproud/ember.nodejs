@@ -24,7 +24,7 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
 ## Routes
 
-Ember needs a **static route template** for trace analysis. Express supplies `req.route.path` (relative to a mounted router); Fastify 5 supplies `request.routeOptions.url`. The SDK never substitutes a raw URL. For plain `node:http`, other routers, or to include a static mount prefix, call `setRoute` inside the matched handler:
+Ember needs a **static route template** for trace analysis. The SDK reads the full template from Express 4 and 5, including mounted routers and applications (`/tenants/:tenant/orders/:id`), and from Fastify 5. A handler mounted with a path (`app.use('/graphql', handler)`) that answers is its own route. Parameter constraints such as `:id(\d+)` are left out, characters outside the alphabet below become `_`, and an array of paths is labeled by its first. The SDK never substitutes a raw URL. For plain `node:http`, other routers or regular expression paths, call `setRoute` inside the matched handler:
 
 ```js
 import { setRoute } from '@cloudproud/ember-nodejs'
@@ -40,10 +40,10 @@ Only the first valid template is used. Use a slash followed by up to 127 letters
 ## What gets sent
 
 - HTTP/1 requests served by Node HTTP or HTTPS: method, route template when available, response status and timing. Valid incoming W3C version 00 `traceparent` IDs are preserved. No request or response bodies, raw URLs, cookies, authorization values, stack traces or exception messages. This is span tracing, not Ember's separate HTTP event sensor.
-- `fetch` (Undici) and Node HTTP/HTTPS calls under a request: peer, method, status and timing. Ember does not change outgoing headers.
-- Supported service-installed drivers: `pg` 8, `mysql2` 3, `mongodb` 7 and `ioredis` 5. The SDK hooks driver methods, including pooled connections, and records the database system, recognized operation, outcome, timing and available peer metadata. Bundled or private driver copies may be missed. ORMs are covered only through an instrumented driver. The Ember SQL parser normalizes PostgreSQL and MySQL statements up to 8 KiB locally. No bound parameters, results, MongoDB documents or Redis arguments are collected.
+- `fetch` (Undici) and Node HTTP/HTTPS calls under a request: peer, method, status and timing. Work that starts within five seconds after the response still belongs to its request. Ember does not change outgoing headers.
+- Supported service-installed drivers: `pg` 8, `mysql2` 3, `mongodb` 7 and `ioredis` 5. The SDK hooks driver methods, including pooled connections, and records the database system, recognized operation, outcome, timing and available peer metadata, including unix sockets. A failed `pg` or pooled `mysql2` connection attempt is a failed database span. Bundled or private driver copies may be missed. ORMs are covered only through an instrumented driver. The Ember SQL parser normalizes PostgreSQL and MySQL statements up to 8 KiB locally. No bound parameters, results, MongoDB documents or Redis arguments are collected.
 
-For unsupported clients, wrap an async call with `traceClient({ db: 'postgresql', operation: 'SELECT' }, () => loadOrder(id))` or `traceClient({ rpc: 'grpc' }, () => loadOrder(id))`. Use only static selectors. A manual database span suppresses nested automatic database spans.
+For unsupported clients, wrap an async call with `traceClient({ db: 'postgresql', operation: 'SELECT' }, () => loadOrder(id))` or `traceClient({ rpc: 'grpc' }, () => loadOrder(id))`, and a queue publish with `traceClient({ queue: 'kafka' }, () => publish(order))`. Use only static selectors. A manual database span suppresses nested automatic database spans.
 
 ## Delivery
 

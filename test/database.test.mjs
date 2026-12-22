@@ -30,6 +30,7 @@ test('SQL structure is normalized before enqueue; no literal, parameter or untru
   assert.match(template(2), /orders.*\?/)
   assert.equal(template(3), undefined)
   assert.equal(template(4), undefined)
+  assert.equal(operation(4), 'SELECT')
   assert.equal(operation(5), undefined)
   assert.equal(operation(6), 'DELETE')
   assert.doesNotMatch(JSON.stringify(spans), /private-value/)
