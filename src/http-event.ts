@@ -1,0 +1,57 @@
+import { randomUUID } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Span } from './span.js'
+
+/** One request beside its span: no path, query, header, body, address or identity. */
+export interface HttpEvent {
+  id: string
+  ts: number
+  traceId: string
+  spanId: string
+  traceSampled: boolean
+  source: 'http'
+  operation: string
+  unmatched: boolean
+  parts: { name: 'response'; encoding: 1; origin: 1; pairs: { key: string; value: string }[] }[]
+}
+
+/** Count body bytes as they reach Node, after the service's own compression. Install before the service runs. */
+export function countBody(response: ServerResponse) {
+  let size = 0
+  for (const method of ['write', 'end'] as const) {
+    const original = response[method] as (...args: unknown[]) => unknown
+    Reflect.set(response, method, function (this: ServerResponse, ...args: unknown[]) {
+      const [chunk, encoding] = args
+      if (typeof chunk === 'string') size += Buffer.byteLength(chunk, typeof encoding === 'string' ? encoding as BufferEncoding : undefined)
+      else if (chunk instanceof Uint8Array) size += chunk.byteLength
+      return original.apply(this, args)
+    })
+  }
+  return () => size
+}
+
+/** The event of a request that was answered, on a known route or as unmatched. */
+export function httpEvent(root: Span, request: IncomingMessage, response: ServerResponse, written: number): HttpEvent | undefined {
+  if (!response.headersSent) return
+  const status = response.statusCode
+  const attribute = root.attributes.find(a => a.key === 'http.route')
+  const route = attribute && 'stringValue' in attribute.value ? attribute.value.stringValue : undefined
+  const unmatched = status === 405 || status === 404 && !route
+  if (!route && !unmatched) return
+  // Node never sends a body for these, whatever the service writes.
+  const size = request.method === 'HEAD' || status === 204 || status === 304 ? 0 : written
+  return {
+    id: randomUUID(),
+    ts: Number(BigInt(root.startTimeUnixNano) / 1_000_000n),
+    traceId: Buffer.from(root.traceId, 'base64').toString('hex'),
+    spanId: Buffer.from(root.spanId, 'base64').toString('hex'),
+    traceSampled: true,
+    source: 'http',
+    // Not a wildcard such as /*, which can be a real route.
+    operation: `${request.method} ${route ?? '/{unmatched}'}`,
+    unmatched,
+    parts: [{ name: 'response', encoding: 1, origin: 1, pairs: [
+      { key: 'status', value: String(status) }, { key: 'size', value: String(size) },
+    ] }],
+  }
+}

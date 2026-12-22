@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { crc32, gunzipSync } from 'node:zlib'
 import protobuf from 'protobufjs'
+import wire from '../src/worker/schema.json' with { type: 'json' }
 
 // Verify signatures and decode the public wire fields independently of the SDK.
 const schema = protobuf.parse(`syntax = "proto3";
@@ -12,7 +13,8 @@ const schema = protobuf.parse(`syntax = "proto3";
     string node = 1; map<string,string> params = 3; string credential = 4; bytes publicKey = 5; string kind = 6;
   }
   message Registered { string id = 1; string node = 2; bytes hash = 3; string pem = 4; uint32 version = 5; }
-  message Batch { bytes node = 3; bytes sealId = 8; uint32 version = 9; bytes wrapped = 10; repeated Item spans = 12; }
+  message Batch { bytes node = 3; bytes sealId = 8; uint32 version = 9; bytes wrapped = 10; repeated SealedEvent events = 11; repeated Item spans = 12; }
+  message SealedEvent { uint32 ordinal = 1; bytes sealed = 4; }
   message Item { uint32 ordinal = 1; Span span = 2; bytes sealed = 5; }
   message Span {
     bytes traceId = 3; bytes spanId = 4; bytes parentSpanId = 5; uint32 flags = 6; int32 kind = 7;
@@ -20,6 +22,7 @@ const schema = protobuf.parse(`syntax = "proto3";
   }
   message Attribute { string key = 1; string value = 2; string hash = 3; }
 `).root
+const Event = protobuf.Root.fromJSON(wire).lookupType('ember.v1.Event')
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 })
 const pem = publicKey.export({ type: 'spki', format: 'pem' })
 
@@ -66,6 +69,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
   const registrations = []
   const attempts = []
   const spans = []
+  const events = []
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -93,7 +97,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
     assert.equal(batch.sealId.length, 16)
     assert.equal(batch.wrapped.length, 384)
     assert.equal(batch.version, 3)
-    assert.ok(batch.spans.length)
+    assert.ok(batch.spans.length + batch.events.length)
     attempts.push({ id: req.headers['idempotency-key'], digest: req.headers['content-digest'] })
     if (attempts.length === 1 && (firstStatus || refuseFirst)) {
       return res.writeHead(firstStatus ?? 401, { location: '/refused' }).end()
@@ -105,6 +109,11 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
       assert.ok(rawSpan.includes('@cloudproud/ember-nodejs'))
       assert.ok(!rawSpan.includes('private-value'))
       spans.push(item.span)
+    }
+    for (const item of batch.events) {
+      const rawEvent = evidence(batch, dataKey, item)
+      assert.ok(!rawEvent.includes('private-value'))
+      events.push(Event.toObject(Event.decode(rawEvent), { longs: Number }))
     }
     dataKey.fill(0)
     res.writeHead(204).end()
@@ -119,5 +128,5 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
   const checksum = Buffer.alloc(4)
   checksum.writeUInt32BE(crc32(bytes))
   const key = `emberkey1_${Buffer.concat([bytes, checksum]).toString('base64url')}`
-  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, registrations, attempts }
+  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, registrations, attempts }
 }

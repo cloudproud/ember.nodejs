@@ -4,6 +4,7 @@ import type { EventEmitter } from 'node:events'
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
 import type { FastifyInstance } from 'fastify'
 import { expressRoute } from './express.js'
+import { countBody, httpEvent } from './http-event.js'
 import type { Queue } from './processor.js'
 import { active, remoteParent, routePattern, Span } from './span.js'
 
@@ -43,7 +44,7 @@ function peer(span: Span, request: ClientRequest) {
   span.peer(host, protocol, same ? Number(target?.port) : request.socket?.remotePort)
 }
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events = false) {
   const routes = new WeakMap<IncomingMessage, string>()
   listen<{ fastify: FastifyInstance }>('fastify.initialization', ({ fastify }) => {
     fastify.addHook('onRequest', (request, _reply, done) => {
@@ -60,6 +61,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     context.enterWith(root)
     keepContext(request, context, root)
     keepContext(response, context, root)
+    const size = events ? countBody(response) : undefined
     function complete() {
       if (root.endTimeUnixNano) return
       // Without a hooked Router, Express still exposes the template relative to its
@@ -70,6 +72,8 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
         root.route(expressRoute(request) ?? (Array.isArray(route?.stack) ? routePattern(route.path) : routes.get(request)))
       } catch { /* a framework may expose route through an accessor */ }
       root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
+      const event = size && httpEvent(root, request, response, size())
+      if (event) queue.enqueue(event)
     }
     response.once('finish', complete)
     response.once('close', complete)

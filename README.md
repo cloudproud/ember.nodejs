@@ -20,7 +20,7 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
    Or put `import '@cloudproud/ember-nodejs/register'` or `require('@cloudproud/ember-nodejs/register')` first in your entry point. If your code loads the environment itself, call `register()` from `@cloudproud/ember-nodejs` after loading it and before creating the server. Repeated registration is safe. Without a key the SDK stays inactive.
 
-4. Send a request to a matched route and check the service instance and trace in Ember. `getStats()` reports `{ accepted, dropped, queued }` span counts for this runtime, or `undefined` if not started. Accepted means committed by Ember, not necessarily analyzed.
+4. Send a request to a matched route and check the service instance and trace in Ember. `getStats()` reports `{ accepted, dropped, queued }` counts of spans and opt-in HTTP events for this runtime, or `undefined` if not started. Accepted means committed by Ember, not necessarily analyzed.
 
 ## Routes
 
@@ -39,17 +39,39 @@ Only the first valid template is used. Use a slash followed by up to 127 letters
 
 ## What gets sent
 
-- HTTP/1 requests served by Node HTTP or HTTPS: method, route template when available, response status and timing. Valid incoming W3C version 00 `traceparent` IDs are preserved. No request or response bodies, raw URLs, cookies, authorization values, stack traces or exception messages. This is span tracing, not Ember's separate HTTP event sensor.
+- HTTP/1 requests served by Node HTTP or HTTPS: method, route template when available, response status and timing. Valid incoming W3C version 00 `traceparent` IDs are preserved. No request or response bodies, raw URLs, cookies, authorization values, stack traces or exception messages. Response sizes are sent only with the opt-in HTTP events below.
 - `fetch` (Undici) and Node HTTP/HTTPS calls under a request: peer, method, status and timing. Work that starts within five seconds after the response still belongs to its request. Ember does not change outgoing headers.
 - Supported service-installed drivers: `pg` 8, `mysql2` 3, `mongodb` 7 and `ioredis` 5. The SDK hooks driver methods, including pooled connections, and records the database system, recognized operation, outcome, timing and available peer metadata, including unix sockets. A failed `pg` or pooled `mysql2` connection attempt is a failed database span. Bundled or private driver copies may be missed. ORMs are covered only through an instrumented driver. The Ember SQL parser normalizes PostgreSQL and MySQL statements up to 8 KiB locally. No bound parameters, results, MongoDB documents or Redis arguments are collected.
 
 For unsupported clients, wrap an async call with `traceClient({ db: 'postgresql', operation: 'SELECT' }, () => loadOrder(id))` or `traceClient({ rpc: 'grpc' }, () => loadOrder(id))`, and a queue publish with `traceClient({ queue: 'kafka' }, () => publish(order))`. Use only static selectors. A manual database span suppresses nested automatic database spans.
 
+### HTTP events (opt-in)
+
+Off by default. Set `EMBER_HTTP_EVENTS=1` or call `register({ http: true })` (the option wins) to send one HTTP event per answered request beside its span, so Ember can also learn response sizes, statuses and unmatched requests. An event adds exactly this:
+
+- a generated event ID, the start time, and the trace and span ID of the request's span;
+- the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route its operation is `GET /{unmatched}`, never the path;
+- the response status and the number of body bytes the service sent, after its own compression.
+
+An event never holds a URL, path or query value, header, cookie, request or response body, request ID, client address or user. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event.
+
+## Background jobs
+
+Work outside a request has no trace until you name it. Wrap a queue consumer, scheduled task or command:
+
+```js
+import { traceJob } from '@cloudproud/ember-nodejs'
+
+await traceJob('orders:close', () => closeOrders())
+```
+
+Its database, HTTP and `traceClient` calls attach to the job as they do to a request, and an exception marks it failed and is rethrown. Within an active request or job it becomes a step of that one. The name is readable in Ember: use a **static** label of 1 to 128 letters, digits or `_./{}:*$[]-`, never an ID or argument. With any other name the work runs untraced. Queue libraries are not instrumented automatically.
+
 ## Delivery
 
-A worker registers with `/v1/instances`, uses Ember's WebAssembly core to redact and seal spans locally, and sends signed batches to `/v1/capture`. Route templates, service names, methods and database/RPC selectors are readable. Peer addresses and normalized SQL templates are hashed in the redacted data. No plaintext fallback. Node may print an experimental WASI warning.
+A worker registers with `/v1/instances`, uses Ember's WebAssembly core to redact and seal spans locally, and sends signed batches to `/v1/capture`. Route templates, job names, service names, methods and database/RPC selectors are readable, and so are the status and size of opt-in HTTP events. Peer addresses and normalized SQL templates are hashed in the redacted data. No plaintext fallback. Node may print an experimental WASI warning.
 
-Requests never wait for the platform. The in-memory queue holds at most 4 MiB or 8192 spans including in-flight work. Full queues drop new spans. Transient retries reuse sealed bytes and the idempotency key. A natural Node exit triggers a bounded flush. On graceful shutdown, stop serving, then `await flush()` from the package to wait up to four seconds for queued spans. Forced termination can lose spans. The SDK does not install signal handlers.
+Requests never wait for the platform. The in-memory queue holds at most 4 MiB or 8192 spans and events including in-flight work. Full queues drop new ones. Transient retries reuse sealed bytes and the idempotency key. A natural Node exit triggers a bounded flush. On graceful shutdown, stop serving, then `await flush()` from the package to wait up to four seconds for queued spans. Forced termination can lose spans. The SDK does not install signal handlers.
 
 ## Development
 

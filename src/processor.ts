@@ -1,11 +1,14 @@
 import { Worker } from 'node:worker_threads'
 import { crc32 } from 'node:zlib'
+import type { HttpEvent } from './http-event.js'
 import type { Span } from './span.js'
 import { join } from 'node:path'
 
 export interface Options {
   /** Edge API URL replacing the key's platform URL. Defaults to `EMBER_API_URL`. */
   apiUrl?: string
+  /** Also send each request's route, response status and size as an HTTP event. Defaults to `EMBER_HTTP_EVENTS=1`. */
+  http?: boolean
 }
 
 export function openQueue(options: Options = {}) {
@@ -77,18 +80,18 @@ export class Queue {
     return { accepted: this.accepted, dropped: this.dropped, queued: this.pending.length + this.inFlight }
   }
 
-  enqueue(span: Span) {
+  enqueue(item: Span | HttpEvent) {
     if (this.closed || this.pending.length + this.inFlight >= 8192) {
       this.dropped++
       return
     }
-    const item = JSON.stringify(span)
-    const size = Buffer.byteLength(item)
+    const json = JSON.stringify(item)
+    const size = Buffer.byteLength(json)
     if (this.bytes + size > 4 << 20) {
       this.dropped++
       return
     }
-    this.pending.push(item)
+    this.pending.push(json)
     this.bytes += size
     this.schedule()
   }

@@ -50,22 +50,26 @@ export function instanceId(data: Uint8Array) {
 }
 
 export function captureBody(service: string, batch: string[]) {
-  const spans = batch.map(item => JSON.parse(item))
+  const parsed = batch.map(item => JSON.parse(item))
+  const events = parsed.filter(item => item.source)
+  const spans = parsed.filter(item => !item.source)
   const resource = { attributes: [{ key: 'service.name', value: { stringValue: service } }] }
   const scopeSpans = [{ scope: { name: '@cloudproud/ember-nodejs' }, spans }]
+  const items: object[] = events.map(event => ({ event }))
+  if (!spans.length) return capture.encode({ items }).finish()
   const request = traces.fromObject({ resourceSpans: [{ resource, scopeSpans }] })
   const otlp = traces.encode(request).finish()
-  return capture.encode({ items: [{ traces: { otlp } }] }).finish()
+  return capture.encode({ items: [...items, { traces: { otlp } }] }).finish()
 }
 
-// Count only kept spans. Skip ciphertext and observations without decoding or copying them.
+// Count only kept spans and events. Skip ciphertext and observations without decoding or copying them.
 export function sealedBatch(bytes: Uint8Array) {
-  const field = sealed.fields.spans.id
+  const { spans, events } = sealed.fields
   const reader = protobuf.Reader.create(bytes)
   let count = 0
   while (reader.pos < reader.len) {
     const tag = reader.uint32()
-    if (tag >>> 3 === field) count++
+    if (tag >>> 3 === spans.id || tag >>> 3 === events.id) count++
     reader.skipType(tag & 7)
   }
   return count

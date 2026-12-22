@@ -15,7 +15,7 @@ export function register(options: Options = {}) {
   if (!queue) return
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context })
-  observeHttp(queue, context)
+  observeHttp(queue, context, options.http ?? process.env.EMBER_HTTP_EVENTS === '1')
   observeModules(createRequire(resolve(process.argv[1] || 'package.json')))
   process.once('beforeExit', flush)
 }
@@ -26,14 +26,27 @@ export function setRoute(template: string) {
   if (span?.kind === 2) span.route(template)
 }
 
-/** Span counts since registration, including any batch in flight. */
+/** Counts of spans and HTTP events since registration, including any batch in flight. */
 export function getStats() {
   return sensor()?.queue.stats()
 }
 
-/** Wait up to four seconds for already queued spans. Use at shutdown, not per request. */
+/** Wait up to four seconds for already queued spans and events. Use at shutdown, not per request. */
 export async function flush() {
   await sensor()?.queue.forceFlush()
+}
+
+async function runSpan<T>(span: Span, run: () => T | Promise<T>): Promise<T> {
+  const { queue, context } = sensor()!
+  let failed = false
+  try {
+    return await context.run(span, run)
+  } catch (error) {
+    failed = true
+    throw error
+  } finally {
+    span.finish(queue, failed)
+  }
 }
 
 type Client = { db: string; operation: string } | { rpc: string } | { queue: string }
@@ -55,14 +68,18 @@ export async function traceClient<T>(client: Client, run: () => Promise<T>): Pro
     if (!selector.test(client.rpc)) return run()
     span.text('rpc.system.name', client.rpc)
   }
-  const { queue, context } = sensor()!
-  let failed = false
-  try {
-    return await context.run(span, run)
-  } catch (error) {
-    failed = true
-    throw error
-  } finally {
-    span.finish(queue, failed)
-  }
+  return runSpan(span, run)
+}
+
+/**
+ * Trace a background job, such as a consumed message or a scheduled task. `name` must be
+ * static, never an ID or argument. Inside an active request or job it is a step of that one.
+ */
+export async function traceJob<T>(name: string, run: () => T | Promise<T>): Promise<T> {
+  if (!sensor() || typeof name !== 'string' || !/^[A-Za-z0-9_./{}:*$[\]-]{1,128}$/.test(name)) return run()
+  const parent = active()
+  // Work that merely follows a finished request is a job of its own.
+  const span = parent && !parent.endTimeUnixNano ? new Span(`job:${name}`, 1, parent) : new Span('job', 5)
+  span.text('ember.job', name)
+  return runSpan(span, run)
 }

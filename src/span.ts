@@ -78,7 +78,7 @@ export class Span {
   endTimeUnixNano?: string
   status = { code: 0 }
 
-  constructor(readonly name: string, readonly kind: 2 | 3 | 4, parent?: Parent) {
+  constructor(readonly name: string, readonly kind: 1 | 2 | 3 | 4 | 5, parent?: Parent) {
     this.traceId = parent?.traceId ?? randomBytes(16).toString('base64')
     this.parentSpanId = parent?.spanId
     // A SERVER span with a parent starts a new invocation across the network.
