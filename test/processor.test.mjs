@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHmac } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { traceClient } from '@cloudproud/ember.nodejs'
 import { openQueue } from '../dist/processor.js'
 import { Span, install } from '../dist/span.js'
@@ -117,4 +121,96 @@ test('apiUrl replaces the key URL, beats EMBER_API_URL, and an invalid one refus
   assert.deepEqual(keyed.registrations, ['shop'])
   assert.deepEqual(queue.stats(), { accepted: 0, queued: 0, dropped: 1 })
   assert.ok(logs.every(line => !line.includes(keyed.key)))
+})
+
+const identityKey = '0123456789abcdef0123456789abcdef'
+
+function redactionEnv(t, values) {
+  const names = ['EMBER_REDACT', 'EMBER_IDENTITY_KEY', 'EMBER_IDENTITY_KEY_FILE']
+  const clear = () => { for (const name of names) delete process.env[name] }
+  clear()
+  t.after(clear)
+  Object.assign(process.env, values)
+}
+
+function secretSpan() {
+  const span = new Span('client', 3)
+  span.text('db.namespace', 'rule-value')
+  span.text('db.connection.id', 'kept-value')
+  span.text('app.password', 'secret-value')
+  span.text('enduser.id', 'user-value')
+  return span
+}
+
+test('every producer redacts secrets, rule matches and identities; options beat the environment', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'ember-'))
+  t.after(() => rmSync(directory, { recursive: true }))
+  const file = join(directory, 'identity')
+  // Not UTF-8, so decoding the file as text would change the HMAC.
+  const fileKey = Buffer.concat([Buffer.from(identityKey), Buffer.from([0xff, 0xa0])])
+  writeFileSync(file, Buffer.concat([Buffer.from('\n '), fileKey, Buffer.from('\r\n')]))
+  for (const [options, values, key] of [
+    [{ redact: ['span.db.*', '!span.db.connection.id'], identityKey: ` ${identityKey}\n` },
+      { EMBER_REDACT: '!', EMBER_IDENTITY_KEY: 'short', EMBER_IDENTITY_KEY_FILE: '/missing' }, identityKey],
+    [{}, { EMBER_REDACT: 'span.db.*, !span.db.connection.id', EMBER_IDENTITY_KEY_FILE: file }, fileKey],
+  ]) {
+    redactionEnv(t, values)
+    // The first batch is refused, so the second is sealed by the producer of a new registration.
+    const platform = await edge(t, { refuseFirst: true })
+    process.env.EMBER_KEY = platform.key
+    const queue = openQueue(options)
+    for (let i = 0; i < 2; i++) {
+      secretSpan().finish(queue)
+      await queue.forceFlush()
+    }
+    await queue.shutdown()
+    assert.equal(platform.registrations.length, 2)
+    assert.equal(platform.opened.length, 2)
+    const user = createHmac('sha256', key).update('user:user-value').digest('hex')
+    for (const evidence of platform.opened) {
+      assert.doesNotMatch(evidence, /rule-value|secret-value|user-value/)
+      assert.match(evidence, /kept-value/)
+      assert.equal(evidence.split('[redacted]').length, 3)
+      assert.ok(evidence.includes(user))
+    }
+  }
+})
+
+test('secret attributes are redacted without settings, everything else is kept', async t => {
+  redactionEnv(t, { EMBER_REDACT: ' ', EMBER_IDENTITY_KEY: '' })
+  const platform = await edge(t)
+  process.env.EMBER_KEY = platform.key
+  const queue = openQueue()
+  secretSpan().finish(queue)
+  await queue.shutdown()
+  assert.doesNotMatch(platform.opened[0], /secret-value/)
+  for (const kept of ['rule-value', 'kept-value', 'user-value']) assert.ok(platform.opened[0].includes(kept))
+})
+
+test('settings that cannot be applied stop the sensor, not the service, and name the setting only', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  for (const [options, values, setting, registrations] of [
+    [{ redact: 'span.private-rule !' }, {}, /redact \(EMBER_REDACT\);/, 1],
+    [{}, { EMBER_IDENTITY_KEY: 'private-key' }, /identityKey \(EMBER_IDENTITY_KEY, 32-1024 bytes\);/, 1],
+    [{}, { EMBER_IDENTITY_KEY_FILE: '/private-missing' }, /EMBER_IDENTITY_KEY_FILE \(unreadable or empty\);/, 0],
+    [{}, { EMBER_IDENTITY_KEY_FILE: '/dev/null' }, /EMBER_IDENTITY_KEY_FILE \(unreadable or empty\);/, 0],
+    [{}, { EMBER_IDENTITY_KEY: identityKey, EMBER_IDENTITY_KEY_FILE: '/dev/null' }, /EMBER_IDENTITY_KEY together with EMBER_IDENTITY_KEY_FILE;/, 0],
+  ]) {
+    redactionEnv(t, values)
+    const platform = await edge(t)
+    process.env.EMBER_KEY = platform.key
+    const queue = openQueue(options)
+    secretSpan().finish(queue)
+    await queue.forceFlush()
+    secretSpan().finish(queue)
+    await queue.shutdown()
+    assert.equal(platform.registrations.length, registrations)
+    assert.equal(platform.attempts.length, 0)
+    assert.deepEqual(queue.stats(), { accepted: 0, queued: 0, dropped: 2 })
+    const logs = warn.mock.calls.map(call => call.arguments.join(' '))
+    warn.mock.resetCalls()
+    assert.equal(logs.length, 1, logs.join('\n'))
+    assert.match(logs[0], setting)
+    assert.doesNotMatch(logs[0], /private|0123456789/)
+  }
 })

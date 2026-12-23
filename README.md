@@ -59,6 +59,27 @@ Off by default. Set `EMBER_HTTP_EVENTS=1` or call `register({ http: true })` (th
 
 An event never holds a URL, path or query value, header, cookie, request or response body, request ID, client address or user. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event.
 
+## Redact values
+
+The SDK can replace values with `[redacted]` in your process, before anything is hashed or sealed. Attribute names stay.
+
+| `register` option | Environment | |
+|---|---|---|
+| `redact` | `EMBER_REDACT` | Rules separated by commas or whitespace, or an array of them: at most 128 rules of 256 bytes. |
+| `identityKey` | `EMBER_IDENTITY_KEY` or `EMBER_IDENTITY_KEY_FILE` | Your secret HMAC key of 32 to 1024 bytes, without surrounding whitespace. Set only one of the variables. |
+
+An option beats its environment variables. Your code can call `register({ redact: ['span.db.*'] })` instead of preloading the package.
+
+```sh
+EMBER_REDACT="span.db.*, !span.db.connection.id, span.server.address"
+```
+
+- A rule is `span.` and an attribute name, without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins.
+- The attributes worth a rule are `span.db.query.template`, `span.db.namespace`, `span.db.connection.id`, `span.server.address` and `span.server.port`. Redacted addresses and database names look the same to Ember, so it can no longer tell those peers apart. Routes, methods, job names, database and RPC selectors, statuses and sizes always stay readable, also in HTTP events.
+- Attributes whose names mark them as secret, such as `app.password`, are redacted without any rule. Keep one with `!span.app.password`.
+- The identity key replaces `enduser.id` and `user.id` with the HMAC-SHA256 of `user:VALUE`, and client addresses such as `client.address` and `network.peer.address` with that of `address:VALUE`. The SDK records none of these attributes itself today, so the key changes nothing it sends yet. Ember never receives the key, and a new key makes every identity new.
+- With invalid rules, an unusable key or an unreadable key file the SDK sends no spans or events, logs which setting it could not apply and stays inactive until a restart. The service keeps working.
+
 ## Background jobs
 
 Work outside a request has no trace until you name it. Wrap a queue consumer, scheduled task or command:

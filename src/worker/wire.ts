@@ -6,6 +6,7 @@ const root = protobuf.Root.fromJSON(schema)
 const connection = root.lookupType('ember.v1.ConnectionKey')
 const registration = root.lookupType('ember.v1.InstanceRegistration')
 const registered = root.lookupType('ember.v1.InstanceRegistered')
+const redaction = root.lookupType('ember.v1.Redaction')
 const capture = root.lookupType('ember.v1.CaptureBatch')
 const sealed = root.lookupType('ember.v1.SealedBatch')
 const traces = root.lookupType('opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest')
@@ -47,6 +48,10 @@ export function instanceId(data: Uint8Array) {
   const { id } = registered.decode(data) as unknown as { id: string }
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)) throw new Error('Invalid registration')
   return id
+}
+
+export function redactionBody(rules: string, identityKey: Uint8Array) {
+  return redaction.encode({ rules, identityKey }).finish()
 }
 
 export function captureBody(service: string, batch: string[]) {

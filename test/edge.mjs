@@ -70,6 +70,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
   const attempts = []
   const spans = []
   const events = []
+  const opened = []
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -109,6 +110,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
       assert.ok(rawSpan.includes('@cloudproud/ember.nodejs'))
       assert.ok(!rawSpan.includes('private-value'))
       spans.push(item.span)
+      opened.push(rawSpan.toString())
     }
     for (const item of batch.events) {
       const rawEvent = evidence(batch, dataKey, item)
@@ -128,5 +130,5 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
   const checksum = Buffer.alloc(4)
   checksum.writeUInt32BE(crc32(bytes))
   const key = `emberkey1_${Buffer.concat([bytes, checksum]).toString('base64url')}`
-  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, registrations, attempts }
+  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, opened, registrations, attempts }
 }
