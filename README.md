@@ -4,7 +4,7 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
 ## Connect
 
-1. Install with GitHub access to this private repository:
+1. Install from this repository. You need Git, but no GitHub account:
 
    ```sh
    npm install github:cloudproud/ember.nodejs#v0.2.0
