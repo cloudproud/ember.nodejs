@@ -7,7 +7,7 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 1. Install from this repository. You need Git, but no GitHub account:
 
    ```sh
-   npm install github:cloudproud/ember.nodejs#v0.2.0
+   npm install @cloudproud/ember-nodejs
    ```
 
 2. Set `EMBER_SERVICE_NAME` to your Ember service node (for example `shop`). Set `EMBER_KEY` to the complete `emberkey1_…` connection key using your secret manager. The key supplies the platform URL and enrollment credential. Use HTTPS and restart after rotating the key. Never commit it, log it or pass it on the command line. To use a different edge API than the key's platform URL, set `EMBER_API_URL` to its absolute `https` URL (e.g. `https://edge.lab.ember.cloudproud.io`) or pass `register({ apiUrl })`; the option beats the variable, empty uses the key's URL, and an invalid URL leaves the sensor inactive.
@@ -18,9 +18,9 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
    node --import @cloudproud/ember-nodejs/register server.js
    ```
 
-   Or put `import '@cloudproud/ember-nodejs/register'` or `require('@cloudproud/ember-nodejs/register')` first in your entry point. If your code loads the environment itself, call `register()` from `@cloudproud/ember-nodejs` after loading it and before creating the server. Repeated registration is safe. Without a key the SDK stays inactive.
+   Or put `import '@cloudproud/ember-nodejs/register'` or `require('@cloudproud/ember-nodejs/register')` first in your entry point. If your code loads the environment itself, call `register()` from `@cloudproud/ember-nodejs` after loading it and before creating the server. Repeated registration is safe. Without a key the SDK logs that and stays inactive.
 
-4. Send a request to a matched route and check the service instance and trace in Ember. `getStats()` reports `{ accepted, dropped, queued }` counts of spans and opt-in HTTP events for this runtime, or `undefined` if not started. Accepted means committed by Ember, not necessarily analyzed.
+4. Send a request to a matched route and check the service instance and trace in Ember. `getStats()` reports `{ accepted, dropped, queued }` counts of spans and opt-in HTTP events for this runtime, or `undefined` if not started. The log (stderr) has `[Ember] Connected as "shop".` once the platform accepted the instance. Accepted means committed by Ember, not necessarily analyzed.
 
 ## Routes
 
@@ -75,8 +75,8 @@ Requests never wait for the platform. The in-memory queue holds at most 4 MiB or
 
 ## Development
 
-Run `npm ci` and `make lint test`. Tests use real Node services, drivers and an isolated local receiver with disposable keys. Git installation runs `prepare`; builders without repository access can install a tarball produced with `npm pack` in an authenticated checkout. Keep the package external to service bundlers so Node can load its worker and WASM files.
+Run `npm ci` and `make lint test`. Tests use real Node services, drivers and an isolated local receiver with disposable keys. Keep the package external to service bundlers so Node can load its worker and WASM files.
 
 The producer, SQL parser and driver adapters are based on `cloudproud/ember.nextjs` at `4a3a65c`. The checked-in WASM and protobuf inputs come from the [Ember runtime](https://github.com/cloudproud/ember.runtime/releases) pinned by `runtime.version` and `runtime.sha256`. To update them, run `make runtime-update VERSION=vX.Y.Z` with Cosign installed, then `make core`, and commit the pins and inputs together. `make check-runtime` fails when they differ. Set `RUNTIME_SOURCE` to the absolute path of a local release directory to use its files instead of downloading them.
 
-Pushing a `vX.Y.Z` tag that matches `package.json` creates the GitHub release once the tests pass, with the npm tarball and `SHA256SUMS`.
+Pushing a `vX.Y.Z` tag that matches `package.json` publishes to npm once the tests pass, then creates the GitHub release with the same tarball and `SHA256SUMS`. npm trusts the `release.yml` workflow of this repository, so there is no token to store.

@@ -134,6 +134,8 @@ async function register(): Promise<Instance> {
 }
 
 let ready = register()
+// Only the first time: a later registration replaces an instance the platform no longer accepts.
+ready.then(() => parentPort!.postMessage('registered'))
 
 async function deliver(batch: string[]) {
   let instance = await ready

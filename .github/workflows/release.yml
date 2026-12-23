@@ -16,10 +16,19 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write # npm trusted publishing
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: packages
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Before the GitHub release, which the console's setup follows. A rerun skips a version npm already has.
+      - run: |
+          package=$(tar -xOf ./*.tgz package/package.json | jq -r '"\(.name)@\(.version)"')
+          npm view "$package" version || npm publish ./*.tgz
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |

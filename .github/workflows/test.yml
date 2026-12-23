@@ -30,6 +30,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: make check-runtime lint test
+      - if: matrix.node == 24
+        run: make test-install
       - if: github.ref_type == 'tag' && matrix.node == 24
         run: make package
       - if: github.ref_type == 'tag' && matrix.node == 24

@@ -13,6 +13,7 @@ test('missing or invalid credentials never block startup or reach diagnostics', 
   const logs = []
   t.mock.method(console, 'warn', (...args) => logs.push(args.join(' ')))
   assert.equal(openQueue(), undefined)
+  assert.match(logs.pop(), /EMBER_KEY is not set/)
   process.env.EMBER_KEY = 'emberkey1_private-value'
   assert.equal(openQueue(), undefined)
   assert.equal(logs.length, 1)
@@ -20,6 +21,7 @@ test('missing or invalid credentials never block startup or reach diagnostics', 
 })
 
 test('an unprovisioned instance never sends raw capture; overload drops and flush is bounded', { timeout: 8000 }, async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
   const platform = await edge(t, { missingKeys: true })
   process.env.EMBER_KEY = platform.key
   const queue = openQueue()
@@ -30,10 +32,12 @@ test('an unprovisioned instance never sends raw capture; overload drops and flus
   await queue.shutdown()
   assert.ok(platform.registrations.length >= 1)
   assert.equal(platform.attempts.length, 0)
+  assert.equal(warn.mock.callCount(), 0)
   assert.deepEqual(queue.stats(), { accepted: 0, queued: 0, dropped: 8300 })
 })
 
 test('401 re-enrolls and resends identical sealed bytes; database selectors remain usable', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
   const platform = await edge(t, { refuseFirst: true })
   process.env.EMBER_KEY = platform.key
   const queue = openQueue()
@@ -48,6 +52,7 @@ test('401 re-enrolls and resends identical sealed bytes; database selectors rema
   })
   await Promise.all([queue.forceFlush(), queue.forceFlush()])
   assert.deepEqual(platform.registrations, ['shop', 'shop'])
+  assert.deepEqual(warn.mock.calls.map(c => c.arguments), [['[Ember] Connected as "shop".']])
   assert.equal(platform.attempts.length, 2)
   assert.deepEqual(platform.attempts[0], platform.attempts[1])
   assert.deepEqual(queue.stats(), { accepted: 1, dropped: 0, queued: 0 })
