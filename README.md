@@ -7,7 +7,7 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 1. Install from this repository. You need Git, but no GitHub account:
 
    ```sh
-   npm install @cloudproud/ember-nodejs
+   npm install @cloudproud/ember.nodejs
    ```
 
 2. Set `EMBER_SERVICE_NAME` to your Ember service node (for example `shop`). Set `EMBER_KEY` to the complete `emberkey1_…` connection key using your secret manager. The key supplies the platform URL and enrollment credential. Use HTTPS and restart after rotating the key. Never commit it, log it or pass it on the command line. To use a different edge API than the key's platform URL, set `EMBER_API_URL` to its absolute `https` URL (e.g. `https://edge.lab.ember.cloudproud.io`) or pass `register({ apiUrl })`; the option beats the variable, empty uses the key's URL, and an invalid URL leaves the sensor inactive.
@@ -15,19 +15,23 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 3. Preload Ember before the service starts. This works with ES modules and CommonJS:
 
    ```sh
-   node --import @cloudproud/ember-nodejs/register server.js
+   node --import @cloudproud/ember.nodejs/register server.js
    ```
 
-   Or put `import '@cloudproud/ember-nodejs/register'` or `require('@cloudproud/ember-nodejs/register')` first in your entry point. If your code loads the environment itself, call `register()` from `@cloudproud/ember-nodejs` after loading it and before creating the server. Repeated registration is safe. Without a key the SDK logs that and stays inactive.
+   Or put `import '@cloudproud/ember.nodejs/register'` or `require('@cloudproud/ember.nodejs/register')` first in your entry point. If your code loads the environment itself, call `register()` from `@cloudproud/ember.nodejs` after loading it and before creating the server. Repeated registration is safe. Without a key the SDK logs that and stays inactive.
 
 4. Send a request to a matched route and check the service instance and trace in Ember. `getStats()` reports `{ accepted, dropped, queued }` counts of spans and opt-in HTTP events for this runtime, or `undefined` if not started. The log (stderr) has `[Ember] Connected as "shop".` once the platform accepted the instance. Accepted means committed by Ember, not necessarily analyzed.
+
+## Upgrading from 0.2.0
+
+Up to 0.2.0 this package was `@cloudproud/ember-nodejs`, installed from GitHub. Uninstall it, install `@cloudproud/ember.nodejs` and change the name in your imports and `--import` flag.
 
 ## Routes
 
 Ember needs a **static route template** for trace analysis. The SDK reads the full template from Express 4 and 5, including mounted routers and applications (`/tenants/:tenant/orders/:id`), and from Fastify 5. A handler mounted with a path (`app.use('/graphql', handler)`) that answers is its own route. Parameter constraints such as `:id(\d+)` are left out, characters outside the alphabet below become `_`, and an array of paths is labeled by its first. The SDK never substitutes a raw URL. For plain `node:http`, other routers or regular expression paths, call `setRoute` inside the matched handler:
 
 ```js
-import { setRoute } from '@cloudproud/ember-nodejs'
+import { setRoute } from '@cloudproud/ember.nodejs'
 
 function getOrder(req, res) {
   setRoute('/orders/:id')
@@ -60,7 +64,7 @@ An event never holds a URL, path or query value, header, cookie, request or resp
 Work outside a request has no trace until you name it. Wrap a queue consumer, scheduled task or command:
 
 ```js
-import { traceJob } from '@cloudproud/ember-nodejs'
+import { traceJob } from '@cloudproud/ember.nodejs'
 
 await traceJob('orders:close', () => closeOrders())
 ```

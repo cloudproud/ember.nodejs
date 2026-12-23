@@ -6,7 +6,7 @@ import { createServer, get, request } from 'node:http'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { traceClient } from '@cloudproud/ember-nodejs'
+import { traceClient } from '@cloudproud/ember.nodejs'
 import { observeHttp } from '../dist/http.js'
 import { install, Span } from '../dist/span.js'
 

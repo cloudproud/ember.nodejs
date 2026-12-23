@@ -106,7 +106,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
     for (const item of batch.spans) {
       const rawSpan = evidence(batch, dataKey, item)
       assert.ok(rawSpan.includes(item.span.spanId))
-      assert.ok(rawSpan.includes('@cloudproud/ember-nodejs'))
+      assert.ok(rawSpan.includes('@cloudproud/ember.nodejs'))
       assert.ok(!rawSpan.includes('private-value'))
       spans.push(item.span)
     }

@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { getStats, register } from '@cloudproud/ember-nodejs'
+import { getStats, register } from '@cloudproud/ember.nodejs'
 
 register(JSON.parse(process.argv[2]))
 const server = createServer((_req, res) => res.writeHead(404).end('private-value')).listen(0, '127.0.0.1')

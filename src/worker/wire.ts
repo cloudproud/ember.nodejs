@@ -54,7 +54,7 @@ export function captureBody(service: string, batch: string[]) {
   const events = parsed.filter(item => item.source)
   const spans = parsed.filter(item => !item.source)
   const resource = { attributes: [{ key: 'service.name', value: { stringValue: service } }] }
-  const scopeSpans = [{ scope: { name: '@cloudproud/ember-nodejs' }, spans }]
+  const scopeSpans = [{ scope: { name: '@cloudproud/ember.nodejs' }, spans }]
   const items: object[] = events.map(event => ({ event }))
   if (!spans.length) return capture.encode({ items }).finish()
   const request = traces.fromObject({ resourceSpans: [{ resource, scopeSpans }] })

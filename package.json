@@ -1,5 +1,5 @@
 {
-  "name": "@cloudproud/ember-nodejs",
+  "name": "@cloudproud/ember.nodejs",
   "version": "0.2.1",
   "description": "Automatic request, HTTP client and database tracing for Node.js services with Ember",
   "license": "UNLICENSED",

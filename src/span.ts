@@ -3,7 +3,7 @@ import type { AsyncLocalStorage } from 'node:async_hooks'
 import type { Queue } from './processor.js'
 
 // Share the preload's context across package copies in this isolate.
-const installed = Symbol.for('@cloudproud/ember-nodejs.sensor')
+const installed = Symbol.for('@cloudproud/ember.nodejs.sensor')
 interface Sensor {
   queue: Queue
   context: AsyncLocalStorage<Span>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer, get } from 'node:http'
 import { once } from 'node:events'
-import { flush, getStats, register, setRoute, traceClient } from '@cloudproud/ember-nodejs'
+import { flush, getStats, register, setRoute, traceClient } from '@cloudproud/ember.nodejs'
 
 const [, , framework, upstream] = process.argv
 assert.ok(getStats(), 'preload must register before service code')

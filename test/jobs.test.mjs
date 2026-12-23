@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { traceClient, traceJob } from '@cloudproud/ember-nodejs'
+import { traceClient, traceJob } from '@cloudproud/ember.nodejs'
 import { openQueue } from '../dist/processor.js'
 import { install, Span } from '../dist/span.js'
 import { edge } from './edge.mjs'

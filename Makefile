@@ -29,7 +29,7 @@ test:
 
 # The tarball installs and loads with every package manager on an image without Git, without running build scripts.
 INSTALLERS := 'npm install' 'yarn add' 'npx -y pnpm@10 add' 'npx -y bun@1 add'
-LOAD := import { register, traceJob } from '@cloudproud/ember-nodejs'; import '@cloudproud/ember-nodejs/register'; if (!register || !traceJob) process.exit(1)
+LOAD := import { register, traceJob } from '@cloudproud/ember.nodejs'; import '@cloudproud/ember.nodejs/register'; if (!register || !traceJob) process.exit(1)
 test-install: package
 	@set -e; for add in $(INSTALLERS); do echo "== $$add"; \
 	  docker run --rm -v "$(CURDIR)/data/dist:/dist:ro" -w /app node:22-alpine sh -ec \

@@ -10,7 +10,7 @@ const attr = (span, key) => span.attributes.find(a => a.key === key)?.value
 async function start(t, framework, upstream = 0) {
   const platform = await edge(t)
   const service = fork(new URL('./service.mjs', import.meta.url), [framework, String(upstream)], {
-    execArgv: [framework === 'http' ? '--require' : '--import', '@cloudproud/ember-nodejs/register'],
+    execArgv: [framework === 'http' ? '--require' : '--import', '@cloudproud/ember.nodejs/register'],
     env: { ...process.env, EMBER_KEY: platform.key, EMBER_SERVICE_NAME: 'shop' },
   })
   t.after(() => service.kill())
