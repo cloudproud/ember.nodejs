@@ -188,13 +188,17 @@ test('secret attributes are redacted without settings, everything else is kept',
   for (const kept of ['rule-value', 'kept-value', 'user-value']) assert.ok(platform.opened[0].includes(kept))
 })
 
-test('default names cover nested values; a generic value needs a rule', async t => {
+test('default names cover nested values and credentials inside a value; a generic value needs a rule', async t => {
   const text = stringValue => ({ stringValue })
   const map = values => ({ kvlistValue: { values: Object.entries(values).map(([key, value]) => ({ key, value })) } })
+  const secret = ['nested-secret', 'array-secret', 'under-secret', 'named-secret', 'url-secret', 'query-secret', 'json-secret']
+  const plain = ['generic-value', 'plain-value', 'array-value', 'db.internal', 'page=2']
+  const except = (list, value) => list.filter(item => item !== value)
   for (const [rules, gone, kept] of [
-    ['', ['nested-secret', 'under-secret'], ['generic-value', 'credential-value', 'plain-value']],
-    ['span.credential.value', ['nested-secret', 'under-secret', 'credential-value'], ['generic-value', 'plain-value']],
-    ['span.value !span.app.token', ['nested-secret', 'generic-value'], ['under-secret', 'credential-value', 'plain-value']],
+    ['', secret, plain],
+    ['span.value', [...secret, 'generic-value'], except(plain, 'generic-value')],
+    ['span.app.items[].value', [...secret, 'array-value'], except(plain, 'array-value')],
+    ['!span.app.token', except(secret, 'under-secret'), [...plain, 'under-secret']],
   ]) {
     redactionEnv(t, { EMBER_REDACT: rules })
     const platform = await edge(t)
@@ -203,10 +207,14 @@ test('default names cover nested values; a generic value needs a rule', async t 
     const span = new Span('client', 3)
     span.attributes.push(
       { key: 'app.config', value: map({ user: map({ password: text('nested-secret'), color: text('plain-value') }) }) },
+      { key: 'app.items', value: { arrayValue: { values: [map({ client_secret: text('array-secret'), value: text('array-value') })] } } },
       { key: 'app.token', value: map({ value: text('under-secret') }) },
     )
     span.text('value', 'generic-value')
-    span.text('credential.value', 'credential-value')
+    span.text('app.private_key', 'named-secret')
+    span.text('db.namespace', 'postgres://app:url-secret@db.internal/shop')
+    span.text('app.link', '/orders?page=2&access_token=query-secret')
+    span.text('app.state', '{"password":"json-secret","page":2}')
     span.finish(queue)
     await queue.shutdown()
     const [evidence] = platform.opened
