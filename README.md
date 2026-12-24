@@ -76,7 +76,10 @@ EMBER_REDACT="span.db.*, !span.db.connection.id, span.server.address"
 
 - A rule is `span.` and an attribute name, without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins.
 - The attributes worth a rule are `span.db.query.template`, `span.db.namespace`, `span.db.connection.id`, `span.server.address` and `span.server.port`. Redacted addresses and database names look the same to Ember, so it can no longer tell those peers apart. Routes, methods, job names, database and RPC selectors, statuses and sizes always stay readable, also in HTTP events.
-- Attributes whose names mark them as secret, such as `app.password`, are redacted without any rule. Keep one with `!span.app.password`.
+- Attributes whose names contain `pass`, `pwd`, `secret`, `token`, `apikey`, `api_key`, `api-key`, `authorization`, `cookie` or `session`, such as `app.password`, are redacted without any rule, and so is everything nested in them. Keep one with `!span.app.password`.
+- A generic name such as `value` says nothing about its content, so it stays readable. Name the attribute you want gone in full, for example `span.credential.value`. A rule matches whole attributes, not keys inside a map.
+- SQL literals, comments and bound parameters never leave the process, so `PASSWORD '…'` and `IDENTIFIED BY '…'` need no rule. Identifiers and unquoted words stay in the template: remove it with `span.db.query.template` if yours hold secrets.
+- You can share one `EMBER_REDACT` between services with different Ember SDKs. Rules for `query.`, `header.` or `body.` are accepted and match nothing here, because this SDK records none of them.
 - The identity key replaces `enduser.id` and `user.id` with the HMAC-SHA256 of `user:VALUE`, and client addresses such as `client.address` and `network.peer.address` with that of `address:VALUE`. The SDK records none of these attributes itself today, so the key changes nothing it sends yet. Ember never receives the key, and a new key makes every identity new.
 - With invalid rules, an unusable key or an unreadable key file the SDK sends no spans or events, logs which setting it could not apply and stays inactive until a restart. The service keeps working.
 

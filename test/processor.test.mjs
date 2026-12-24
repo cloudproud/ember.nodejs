@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { traceClient } from '@cloudproud/ember.nodejs'
+import { startDatabase } from '../dist/database.js'
 import { openQueue } from '../dist/processor.js'
 import { Span, install } from '../dist/span.js'
 import { edge } from './edge.mjs'
@@ -185,6 +186,60 @@ test('secret attributes are redacted without settings, everything else is kept',
   await queue.shutdown()
   assert.doesNotMatch(platform.opened[0], /secret-value/)
   for (const kept of ['rule-value', 'kept-value', 'user-value']) assert.ok(platform.opened[0].includes(kept))
+})
+
+test('default names cover nested values; a generic value needs a rule', async t => {
+  const text = stringValue => ({ stringValue })
+  const map = values => ({ kvlistValue: { values: Object.entries(values).map(([key, value]) => ({ key, value })) } })
+  for (const [rules, gone, kept] of [
+    ['', ['nested-secret', 'under-secret'], ['generic-value', 'credential-value', 'plain-value']],
+    ['span.credential.value', ['nested-secret', 'under-secret', 'credential-value'], ['generic-value', 'plain-value']],
+    ['span.value !span.app.token', ['nested-secret', 'generic-value'], ['under-secret', 'credential-value', 'plain-value']],
+  ]) {
+    redactionEnv(t, { EMBER_REDACT: rules })
+    const platform = await edge(t)
+    process.env.EMBER_KEY = platform.key
+    const queue = openQueue()
+    const span = new Span('client', 3)
+    span.attributes.push(
+      { key: 'app.config', value: map({ user: map({ password: text('nested-secret'), color: text('plain-value') }) }) },
+      { key: 'app.token', value: map({ value: text('under-secret') }) },
+    )
+    span.text('value', 'generic-value')
+    span.text('credential.value', 'credential-value')
+    span.finish(queue)
+    await queue.shutdown()
+    const [evidence] = platform.opened
+    for (const value of gone) assert.ok(!evidence.includes(value), `${rules}: ${value}`)
+    for (const value of kept) assert.ok(evidence.includes(value), `${rules}: ${value}`)
+  }
+})
+
+test('credentials in SQL never reach the evidence, names stay unless a rule removes the template', async t => {
+  for (const [rules, kept] of [['', true], ['span.db.query.template', false]]) {
+    redactionEnv(t, { EMBER_REDACT: rules })
+    const platform = await edge(t)
+    process.env.EMBER_KEY = platform.key
+    const queue = openQueue()
+    const context = new AsyncLocalStorage()
+    install({ queue, context })
+    const statements = [
+      ['postgresql', "ALTER USER app PASSWORD 'private-value'"],
+      ['postgresql', "SELECT id FROM app WHERE value = 'private-value' /* private-value */"],
+      ['postgresql', "CREATE USER MAPPING FOR app SERVER s OPTIONS (password 'private-value')"],
+      ['mysql', "CREATE USER app IDENTIFIED BY 'private-value'"],
+      ['mysql', "INSERT INTO app (api_key, value) VALUES (\"private-value\", 'private-value')"],
+    ]
+    context.run(new Span('request', 2), () => {
+      for (const [system, sql] of statements) startDatabase({ system, sql })(false)
+    })
+    await queue.shutdown()
+    assert.equal(platform.opened.length, statements.length)
+    for (const evidence of platform.opened) {
+      assert.equal(/\bapp\b/.test(evidence), kept)
+      assert.equal(evidence.includes('[redacted]'), !kept)
+    }
+  }
 })
 
 test('settings that cannot be applied stop the sensor, not the service, and name the setting only', async t => {

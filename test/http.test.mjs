@@ -7,26 +7,27 @@ import { edge } from './edge.mjs'
 
 const attr = (span, key) => span.attributes.find(a => a.key === key)?.value
 
-async function start(t, framework, upstream = 0) {
+async function start(t, framework, upstream = 0, env = {}) {
   const platform = await edge(t)
   const service = fork(new URL('./service.mjs', import.meta.url), [framework, String(upstream)], {
     execArgv: [framework === 'http' ? '--require' : '--import', '@cloudproud/ember.nodejs/register'],
-    env: { ...process.env, EMBER_KEY: platform.key, EMBER_SERVICE_NAME: 'shop' },
+    env: { ...process.env, EMBER_KEY: platform.key, EMBER_SERVICE_NAME: 'shop', ...env },
   })
   t.after(() => service.kill())
   const exited = once(service, 'exit')
   const [port] = await Promise.race([once(service, 'message'), exited])
   assert.ok(port > 0 && service.exitCode === null, 'service failed to start')
   const stats = once(service, 'message')
-  async function stop(expected) {
+  async function stop(expected, events = 0) {
     service.send('stop')
     assert.deepEqual(await exited, [0, null])
-    if (framework !== 'http') assert.deepEqual((await stats)[0], { accepted: expected, dropped: 0, queued: 0 })
+    if (framework !== 'http') assert.deepEqual((await stats)[0], { accepted: expected + events, dropped: 0, queued: 0 })
     assert.deepEqual(platform.registrations, ['shop'])
     assert.equal(platform.spans.length, expected)
+    assert.equal(platform.events.length, events)
     return platform.spans
   }
-  return { url: `http://127.0.0.1:${port}`, stop }
+  return { url: `http://127.0.0.1:${port}`, stop, platform }
 }
 
 test('Express preserves bodies and isolates concurrent fetch and node:http calls', { timeout: 10000 }, async t => {
@@ -65,6 +66,42 @@ test('Express preserves bodies and isolates concurrent fetch and node:http calls
       assert.equal(client.status, 2)
       assert.equal(attr(client, 'http.request.method'), 'GET')
     }
+  }
+})
+
+test('no credential a request carries is exported; rules reach the preloaded service and keep its structure', { timeout: 10000 }, async t => {
+  const upstream = createServer((_req, res) => res.end()).listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  t.after(() => upstream.close())
+  // The same rules can serve every SDK: those for parts this one does not capture match nothing.
+  const { url, stop, platform } = await start(t, 'express', upstream.address().port, {
+    EMBER_HTTP_EVENTS: '1', EMBER_REDACT: 'span.*, !span.server.port, body.credential.value, header.x-tenant-key',
+  })
+  const body = JSON.stringify({ user: { password: 'private-value', id: 7 }, credential: { value: 'private-value' } })
+  await Promise.all([1, 2].map(async () => {
+    const response = await fetch(`${url}/orders/7?access_token=private-value&value=private-value`, {
+      method: 'POST', body,
+      headers: {
+        authorization: 'Bearer private-value', cookie: 'session=private-value',
+        'x-api-key': 'private-value', 'x-tenant-key': 'private-value',
+      },
+    })
+    assert.equal(await response.text(), body)
+  }))
+  // The receiver refuses `private-value` in the request and in every opened item.
+  const spans = await stop(6, 2)
+  assert.equal(platform.opened.length, 6)
+  for (const evidence of platform.opened) assert.doesNotMatch(evidence, /127\.0\.0\.1/)
+  assert.equal(platform.opened.filter(evidence => evidence.includes('[redacted]')).length, 4)
+  for (const span of spans) {
+    assert.equal(attr(span, 'http.response.status_code'), '200')
+    assert.equal(attr(span, 'http.request.method'), span.kind === 2 ? 'POST' : 'GET')
+    if (span.kind === 2) assert.equal(attr(span, 'http.route'), '/orders/:id')
+  }
+  for (const event of platform.events) {
+    assert.equal(event.operation, 'POST /orders/:id')
+    assert.deepEqual(event.parts.map(part => part.name), ['response'])
+    assert.deepEqual(event.parts[0].pairs.map(pair => pair.value), ['200', String(body.length)])
   }
 })
 
