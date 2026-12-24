@@ -10,7 +10,8 @@ export interface HttpEvent {
   spanId: string
   traceSampled: boolean
   source: 'http'
-  operation: string
+  /** `method` and `route`, which identify the operation together. */
+  operation: { key: string; value: string }[]
   unmatched: boolean
   parts: { name: 'response'; encoding: 1; origin: 1; pairs: { key: string; value: string }[] }[]
 }
@@ -48,7 +49,7 @@ export function httpEvent(root: Span, request: IncomingMessage, response: Server
     traceSampled: true,
     source: 'http',
     // Not a wildcard such as /*, which can be a real route.
-    operation: `${request.method} ${route ?? '/{unmatched}'}`,
+    operation: [{ key: 'method', value: request.method! }, { key: 'route', value: route || '/{unmatched}' }],
     unmatched,
     parts: [{ name: 'response', encoding: 1, origin: 1, pairs: [
       { key: 'status', value: String(status) }, { key: 'size', value: String(size) },

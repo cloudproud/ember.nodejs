@@ -99,7 +99,7 @@ test('no credential a request carries is exported; rules reach the preloaded ser
     if (span.kind === 2) assert.equal(attr(span, 'http.route'), '/orders/:id')
   }
   for (const event of platform.events) {
-    assert.equal(event.operation, 'POST /orders/:id')
+    assert.deepEqual(event.operation, [{ key: 'method', value: 'POST' }, { key: 'route', value: '/orders/:id' }])
     assert.deepEqual(event.parts.map(part => part.name), ['response'])
     assert.deepEqual(event.parts[0].pairs.map(pair => pair.value), ['200', String(body.length)])
   }

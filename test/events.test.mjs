@@ -40,6 +40,7 @@ async function exchange(t, handler, { method = 'GET' } = {}) {
   assert.ok(events.length <= 1)
   return { event: events[0], root: items.find(item => item.kind === 2), received }
 }
+const operation = (method, route) => [{ key: 'method', value: method }, { key: 'route', value: route }]
 const response = event => Object.fromEntries(event.parts[0].pairs.map(({ key, value }) => [key, value]))
 
 test('an event holds the route, the span and the response, nothing the client sent', async t => {
@@ -54,7 +55,7 @@ test('an event holds the route, the span and the response, nothing the client se
   assert.ok(Math.abs(ts - Date.now()) < 5000)
   assert.deepEqual(rest, {
     traceId: Buffer.from(root.traceId, 'base64').toString('hex'), spanId: Buffer.from(root.spanId, 'base64').toString('hex'),
-    traceSampled: true, source: 'http', operation: 'POST /orders/:id', unmatched: false,
+    traceSampled: true, source: 'http', operation: operation('POST', '/orders/:id'), unmatched: false,
     parts: [{ name: 'response', encoding: 1, origin: 1, pairs: [{ key: 'status', value: '200' }, { key: 'size', value: '16' }] }],
   })
 })
@@ -83,8 +84,8 @@ test('unmatched requests share one operation; a matched 404 is ordinary; an unkn
     seen.push(event && [event.operation, event.unmatched, response(event).status])
   }
   assert.deepEqual(seen, [
-    ['GET /{unmatched}', true, '404'], ['GET /{unmatched}', true, '405'],
-    ['GET /orders/:id', false, '404'], ['GET /orders/:id', true, '405'], undefined, undefined,
+    [operation('GET', '/{unmatched}'), true, '404'], [operation('GET', '/{unmatched}'), true, '405'],
+    [operation('GET', '/orders/:id'), false, '404'], [operation('GET', '/orders/:id'), true, '405'], undefined, undefined,
   ])
 })
 
@@ -105,7 +106,7 @@ test('events are off by default; the option beats EMBER_HTTP_EVENTS', async t =>
     ], { env: { ...process.env, EMBER_KEY: platform.key, EMBER_SERVICE_NAME: 'shop', EMBER_HTTP_EVENTS: variable }, timeout: 10000 })
     assert.deepEqual(JSON.parse(stdout), { accepted: 1 + expected, dropped: 0, queued: 0 })
     assert.equal(platform.spans.length, 1)
-    assert.deepEqual(platform.events.map(e => [e.source, e.operation, e.unmatched]), Array(expected).fill(['http', 'GET /{unmatched}', true]))
+    assert.deepEqual(platform.events.map(e => [e.source, e.operation, e.unmatched]), Array(expected).fill(['http', operation('GET', '/{unmatched}'), true]))
     for (const event of platform.events) assert.equal(event.spanId, platform.spans[0].spanId.toString('hex'))
   }
 })

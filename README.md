@@ -54,7 +54,7 @@ For unsupported clients, wrap an async call with `traceClient({ db: 'postgresql'
 Off by default. Set `EMBER_HTTP_EVENTS=1` or call `register({ http: true })` (the option wins) to send one HTTP event per answered request beside its span, so Ember can also learn response sizes, statuses and unmatched requests. An event adds exactly this:
 
 - a generated event ID, the start time, and the trace and span ID of the request's span;
-- the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route its operation is `GET /{unmatched}`, never the path;
+- the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route its route is sent as `/{unmatched}`, never the path;
 - the response status and the number of body bytes the service sent, after its own compression.
 
 An event never holds a URL, path or query value, header, cookie, request or response body, request ID, client address or user. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event.
