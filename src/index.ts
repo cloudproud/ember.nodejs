@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { observeModules } from './drivers.js'
+import { eventsEnabled } from './http-event.js'
 import { observeHttp } from './http.js'
 import { openQueue, type Options } from './processor.js'
 import { active, install, sensor, Span } from './span.js'
@@ -15,7 +16,7 @@ export function register(options: Options = {}) {
   if (!queue) return
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context })
-  observeHttp(queue, context, options.http ?? process.env.EMBER_HTTP_EVENTS === '1')
+  observeHttp(queue, context, eventsEnabled(options.http))
   observeModules(createRequire(resolve(process.argv[1] || 'package.json')))
   process.once('beforeExit', flush)
 }

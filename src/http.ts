@@ -44,7 +44,10 @@ function peer(span: Span, request: ClientRequest) {
   span.peer(host, protocol, same ? Number(target?.port) : request.socket?.remotePort)
 }
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events = false) {
+// The Next.js SDK in the same process captures the same requests, with Next.js' own routes.
+const nextjs = Symbol.for('@cloudproud/ember.nextjs.sensor')
+
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events: boolean) {
   const routes = new WeakMap<IncomingMessage, string>()
   listen<{ fastify: FastifyInstance }>('fastify.initialization', ({ fastify }) => {
     fastify.addHook('onRequest', (request, _reply, done) => {
@@ -55,12 +58,15 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, even
   })
 
   listen<ServerEvent>('http.server.request.start', ({ request, response }) => {
+    if (nextjs in globalThis) return
     const header = request.headers.traceparent
     const root = new Span('request', 2, typeof header === 'string' ? remoteParent(header) : undefined)
     root.method(request.method)
     context.enterWith(root)
     keepContext(request, context, root)
     keepContext(response, context, root)
+    // Express rewrites url while it routes.
+    const url = request.url ?? ''
     const size = events ? countBody(response) : undefined
     function complete() {
       if (root.endTimeUnixNano) return
@@ -72,7 +78,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, even
         root.route(expressRoute(request) ?? (Array.isArray(route?.stack) ? routePattern(route.path) : routes.get(request)))
       } catch { /* a framework may expose route through an accessor */ }
       root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
-      const event = size && httpEvent(root, request, response, size())
+      const event = size && httpEvent(root, request, response, size(), url)
       if (event) queue.enqueue(event)
     }
     response.once('finish', complete)

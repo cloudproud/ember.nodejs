@@ -7,7 +7,7 @@ import { join } from 'node:path'
 export interface Options {
   /** Edge API URL replacing the key's platform URL. Defaults to `EMBER_API_URL`. */
   apiUrl?: string
-  /** Also send each request's route, response status and size as an HTTP event. Defaults to `EMBER_HTTP_EVENTS=1`. */
+  /** Also send each request's route, structure without values, response status and size as an HTTP event. Defaults to `EMBER_HTTP_EVENTS`, else `true`. */
   http?: boolean
   /** Rules for values to remove before anything is hashed or sealed, such as `span.db.namespace`. Defaults to `EMBER_REDACT`. */
   redact?: string | string[]

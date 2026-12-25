@@ -37,7 +37,7 @@ test('Express preserves bodies and isolates concurrent fetch and node:http calls
   }).listen(0, '127.0.0.1')
   await once(upstream, 'listening')
   t.after(() => upstream.close())
-  const { url, stop } = await start(t, 'express', upstream.address().port)
+  const { url, stop, platform } = await start(t, 'express', upstream.address().port)
   const trace = '1'.repeat(32)
   const parent = '2'.repeat(16)
   await Promise.all([parent, '0'.repeat(16)].map(async id => {
@@ -47,8 +47,11 @@ test('Express preserves bodies and isolates concurrent fetch and node:http calls
     })
     assert.equal(await response.text(), 'private-value')
   }))
-  const spans = await stop(6)
+  const spans = await stop(6, 2)
   const roots = spans.filter(s => s.kind === 2)
+  // One event per request, under the ids of its own span.
+  const ids = item => [item.traceId, item.spanId].map(id => Buffer.from(id, typeof id === 'string' ? 'hex' : undefined).toString('hex')).join()
+  assert.deepEqual(platform.events.map(ids).sort(), roots.map(ids).sort())
   assert.equal(roots.length, 2)
   const remote = roots.find(s => s.traceId.toString('hex') === trace)
   assert.equal(remote.parentSpanId.toString('hex'), parent)
@@ -75,7 +78,7 @@ test('no credential a request carries is exported; rules reach the preloaded ser
   t.after(() => upstream.close())
   // The same rules can serve every SDK: those for parts this one does not capture match nothing.
   const { url, stop, platform } = await start(t, 'express', upstream.address().port, {
-    EMBER_HTTP_EVENTS: '1', EMBER_REDACT: 'span.*, !span.server.port, body.credential.value, header.x-tenant-key',
+    EMBER_REDACT: 'span.*, !span.server.port, body.credential.value, header.x-tenant-key',
   })
   const body = JSON.stringify({ user: { password: 'private-value', id: 7 }, credential: { value: 'private-value' } })
   await Promise.all([1, 2].map(async () => {
@@ -100,26 +103,35 @@ test('no credential a request carries is exported; rules reach the preloaded ser
   }
   for (const event of platform.events) {
     assert.deepEqual(event.operation, [{ key: 'method', value: 'POST' }, { key: 'route', value: '/orders/:id' }])
-    assert.deepEqual(event.parts.map(part => part.name), ['response'])
-    assert.deepEqual(event.parts[0].pairs.map(pair => pair.value), ['200', String(body.length)])
+    const values = part => part.pairs.map(({ key, value }) => [key, value])
+    const [path, query, sent, response] = event.parts
+    assert.deepEqual(event.parts.map(part => part.name), ['path', 'query', 'body', 'response'])
+    assert.deepEqual(values(path), [['id', 'number']])
+    // Ember redacts a secret name's value, although it is only a type.
+    assert.deepEqual(values(query).map(([key]) => key), ['access_token', 'value'])
+    assert.equal(sent.size, body.length)
+    assert.ok(!sent.data?.length)
+    assert.deepEqual(values(response), [['status', '200'], ['size', String(body.length)]])
   }
 })
 
 test('Fastify reports the route template and failure, not the exception', { timeout: 10000 }, async t => {
-  const { url, stop } = await start(t, 'fastify')
+  const { url, stop, platform } = await start(t, 'fastify')
   const response = await fetch(`${url}/users/private-value`)
   assert.equal(response.status, 500)
   await response.text()
-  const [root] = await stop(1)
+  const [root] = await stop(1, 1)
   assert.equal(attr(root, 'http.route'), '/users/:id')
   assert.equal(root.status, 2)
+  assert.deepEqual(platform.events[0].operation, [{ key: 'method', value: 'GET' }, { key: 'route', value: '/users/:id' }])
 })
 
 test('CommonJS preload handles manual routes and flushes on natural exit', { timeout: 10000 }, async t => {
-  const { url, stop } = await start(t, 'http')
+  const { url, stop, platform } = await start(t, 'http')
   assert.equal(await (await fetch(`${url}/orders/private-value`)).text(), 'ok')
   assert.equal((await fetch(`${url}/private-value`)).status, 404)
-  const spans = await stop(3)
+  const spans = await stop(3, 2)
+  assert.deepEqual(platform.events.map(e => [e.operation[1].value, !!e.unmatched]), [['/orders/:id', false], ['/{unmatched}', true]])
   const root = spans.find(s => attr(s, 'http.route') === '/orders/:id')
   const client = spans.find(s => attr(s, 'rpc.system.name') === 'grpc')
   assert.ok(client.parentSpanId.equals(root.spanId))
