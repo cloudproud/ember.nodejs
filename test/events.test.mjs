@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { createGzip } from 'node:zlib'
 import { setRoute } from '@cloudproud/ember.nodejs'
 import { observeHttp } from '../dist/http.js'
+import { pathPart, queryPart } from '../dist/structure.js'
 import { install } from '../dist/span.js'
 import { edge } from './edge.mjs'
 
@@ -41,9 +42,10 @@ async function exchange(t, handler, { method = 'GET' } = {}) {
   return { event: events[0], root: items.find(item => item.kind === 2), received }
 }
 const operation = (method, route) => [{ key: 'method', value: method }, { key: 'route', value: route }]
-const response = event => Object.fromEntries(event.parts[0].pairs.map(({ key, value }) => [key, value]))
+const response = event => Object.fromEntries(event.parts.at(-1).pairs.map(({ key, value }) => [key, value]))
+const pairs = part => part?.pairs.map(({ key, value }) => [key, value])
 
-test('an event holds the route, the span and the response, nothing the client sent', async t => {
+test('an event holds the route, the span, the response and the structure of the request, no value the client sent', async t => {
   const { event, root } = await exchange(t, (req, res) => {
     route(req, '/orders/:id')
     res.write('é')
@@ -56,8 +58,41 @@ test('an event holds the route, the span and the response, nothing the client se
   assert.deepEqual(rest, {
     traceId: Buffer.from(root.traceId, 'base64').toString('hex'), spanId: Buffer.from(root.spanId, 'base64').toString('hex'),
     traceSampled: true, source: 'http', operation: operation('POST', '/orders/:id'), unmatched: false,
-    parts: [{ name: 'response', encoding: 1, origin: 1, pairs: [{ key: 'status', value: '200' }, { key: 'size', value: '16' }] }],
+    parts: [
+      { name: 'path', encoding: 1, pairs: [{ key: 'id', value: 'string' }] },
+      { name: 'query', encoding: 1, pairs: [{ key: 'q', value: 'string' }] },
+      { name: 'body', encoding: 0, size: 13 },
+      { name: 'response', encoding: 1, origin: 1, pairs: [{ key: 'status', value: '200' }, { key: 'size', value: '16' }] },
+    ],
   })
+})
+
+test('path parameters are typed by laying the template over the path', () => {
+  for (const [template, url, expected] of [
+    ['/orders/:id', '/orders/7?id=x', [['id', 'number']]],
+    ['/orders/:id', '/Orders/7/', [['id', 'number']]],
+    ['/{tenant}/[id]', '/acme/0b9f6c1e-3f61-4b0e-9d5c-0123456789ab', [['tenant', 'string'], ['id', 'uuid']]],
+    ['/flights/:from-:to', '/flights/1-2', [['from', 'string'], ['to', 'string']]],
+    ['/files/*', '/files/a/b', [['*', 'list']]],
+    ['/files/*path', '/files/a/b', [['path', 'list']]],
+    ['/orders', '/orders', undefined],
+    ['/orders/:id', '/orders', undefined],
+    ['/orders/:id', '/orders/7/8', undefined],
+    ['/first/:id', '/second/7', undefined],
+  ]) assert.deepEqual(pairs(pathPart(template, url)), expected, `${template} ${url}`)
+})
+
+test('query names that can be values are not sent, and long queries are cut', () => {
+  assert.deepEqual(pairs(queryPart('/?page=2&all=true&filter%5Bname%5D=x&page=&jane%40example.com=1&0612345678=1&eyJhbGciOiJIUzI1NiJ9abc=1&secret')), [
+    ['page', 'number'], ['all', 'boolean'], ['filter[name]', 'string'], ['page', 'empty'],
+    ['{other}', 'number'], ['{other}', 'number'], ['{other}', 'number'], ['{other}', 'empty'],
+  ])
+  assert.deepEqual(queryPart('/orders'), { name: 'query', encoding: 1, pairs: [] })
+  for (const query of ['a=1&'.repeat(100), `a=1&b=${'x'.repeat(9000)}`]) {
+    const part = queryPart(`/?${query}`)
+    assert.equal(part.truncated, true)
+    assert.ok(part.pairs.length <= 64 && part.pairs.every(({ key }) => key === 'a'))
+  }
 })
 
 test('size is the body as sent: after compression, and none for HEAD', async t => {
@@ -82,6 +117,7 @@ test('unmatched requests share one operation; a matched 404 is ordinary; an unkn
   for (const args of [[404], [405], [404, '/orders/:id'], [405, '/orders/:id'], [200], [500]]) {
     const { event } = await answer(...args)
     seen.push(event && [event.operation, event.unmatched, response(event).status])
+    if (event?.unmatched) assert.equal(event.parts.length, 1)
   }
   assert.deepEqual(seen, [
     [operation('GET', '/{unmatched}'), true, '404'], [operation('GET', '/{unmatched}'), true, '405'],
@@ -98,8 +134,10 @@ test('a request aborted before its response has no event; one cut short counts w
   assert.deepEqual(response(cut.event), { status: '200', size: '4' })
 })
 
-test('events are off by default; the option beats EMBER_HTTP_EVENTS', async t => {
-  for (const [options, variable, expected] of [[{}, '', 0], [{}, '1', 1], [{ http: true }, '', 1], [{ http: false }, '1', 0]]) {
+test('events are on by default; EMBER_HTTP_EVENTS turns them off and the option beats it', async t => {
+  for (const [options, variable, expected] of [
+    [{}, undefined, 1], [{}, '', 1], [{}, '1', 1], [{}, '0', 0], [{}, 'off', 0], [{ http: true }, '0', 1], [{ http: false }, '1', 0],
+  ]) {
     const platform = await edge(t)
     const { stdout } = await promisify(execFile)(process.execPath, [
       '--no-warnings', fileURLToPath(new URL('./events-service.mjs', import.meta.url)), JSON.stringify(options),
@@ -107,6 +145,24 @@ test('events are off by default; the option beats EMBER_HTTP_EVENTS', async t =>
     assert.deepEqual(JSON.parse(stdout), { accepted: 1 + expected, dropped: 0, queued: 0 })
     assert.equal(platform.spans.length, 1)
     assert.deepEqual(platform.events.map(e => [e.source, e.operation, e.unmatched]), Array(expected).fill(['http', operation('GET', '/{unmatched}'), true]))
-    for (const event of platform.events) assert.equal(event.spanId, platform.spans[0].spanId.toString('hex'))
+    for (const event of platform.events) {
+      assert.equal(event.traceId, platform.spans[0].traceId.toString('hex'))
+      assert.equal(event.spanId, platform.spans[0].spanId.toString('hex'))
+    }
   }
+})
+
+test('requests are left to the Next.js SDK in the same process', async t => {
+  const nextjs = Symbol.for('@cloudproud/ember.nextjs.sensor')
+  const server = createServer((_req, res) => res.writeHead(404).end()).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close(); delete globalThis[nextjs] })
+  const url = `http://127.0.0.1:${server.address().port}`
+  items.length = 0
+  globalThis[nextjs] = {}
+  await (await fetch(url)).text()
+  delete globalThis[nextjs]
+  await (await fetch(url)).text()
+  while (items.length < 2) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.deepEqual(items.map(item => item.source ?? item.kind), [2, 'http'])
 })

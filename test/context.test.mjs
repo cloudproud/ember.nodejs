@@ -14,7 +14,7 @@ const spans = []
 const queue = { enqueue(span) { spans.push(span) } }
 const context = new AsyncLocalStorage()
 install({ queue, context })
-observeHttp(queue, context)
+observeHttp(queue, context, false)
 const field = (span, key) => Object.values(span.attributes.find(a => a.key === key)?.value ?? {})[0]
 const query = () => traceClient({ db: 'postgresql', operation: 'SELECT' }, async () => {})
 

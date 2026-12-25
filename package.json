@@ -1,6 +1,6 @@
 {
   "name": "@cloudproud/ember.nodejs",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Automatic request, HTTP client and database tracing for Node.js services with Ember",
   "license": "UNLICENSED",
   "repository": "github:cloudproud/ember.nodejs",
