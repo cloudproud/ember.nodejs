@@ -67,6 +67,8 @@ The SDK sends one HTTP event per answered request beside its span, so Ember can 
 
 Clients choose query names, so a name that does not look like a field name, such as an email address or a long number, is sent as `{other}`. At most 64 query parameters and 8 KiB of the query are described. Path parameters are left out when the template does not line up with the path, as with optional segments.
 
+Events follow Ember's operation standard 1.0 with structural capture: an operation is the method and the route template, and no value of the request is sent.
+
 An event never holds a URL, path or query value, header, cookie, request or response body, request ID, client address or user. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event. With plain `node:http` or another router, call [`setRoute`](#routes) to get events for matched requests.
 
 In a Next.js application use only [`@cloudproud/ember.nextjs`](https://github.com/cloudproud/ember.nextjs). Where both are loaded in one process, this SDK leaves incoming requests to it, so each is captured once. If [ember-envoy](https://github.com/cloudproud/ember.envoy) captures the same service, turn HTTP events off in one of the two.
