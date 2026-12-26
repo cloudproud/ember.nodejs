@@ -1,10 +1,11 @@
 import { Worker } from 'node:worker_threads'
 import { crc32 } from 'node:zlib'
+import type { ClientOptions } from './client-address.js'
 import type { HttpEvent } from './http-event.js'
 import type { Span } from './span.js'
 import { join } from 'node:path'
 
-export interface Options {
+export interface Options extends ClientOptions {
   /** Edge API URL replacing the key's platform URL. Defaults to `EMBER_API_URL`. */
   apiUrl?: string
   /** Also send each request's route, structure without values, response status and size as an HTTP event. Defaults to `EMBER_HTTP_EVENTS`, else `true`. */

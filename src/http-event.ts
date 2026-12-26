@@ -8,7 +8,7 @@ export function eventsEnabled(option?: boolean) {
   return option ?? /^(?:1|true)?$/i.test(process.env.EMBER_HTTP_EVENTS?.trim() ?? '')
 }
 
-/** One request beside its span: names and types of what the client sent, but no value, header, address or identity. */
+/** One request beside its span: names and types of what the client sent and the address it came from, but no value, header or user. */
 export interface HttpEvent {
   id: string
   ts: number
@@ -19,6 +19,7 @@ export interface HttpEvent {
   /** `method` and `route`, which identify the operation together. */
   operation: { key: string; value: string }[]
   unmatched: boolean
+  clientAddress?: string
   parts: Part[]
 }
 
@@ -37,12 +38,17 @@ export function countBody(response: ServerResponse) {
   return () => size
 }
 
+function text(root: Span, key: string) {
+  const attribute = root.attributes.find(a => a.key === key)
+  return attribute && 'stringValue' in attribute.value ? attribute.value.stringValue : undefined
+}
+
 /** The event of a request that was answered, on a known route or as unmatched. `url` is the request's as received. */
 export function httpEvent(root: Span, request: IncomingMessage, response: ServerResponse, written: number, url: string): HttpEvent | undefined {
   if (!response.headersSent) return
   const status = response.statusCode
-  const attribute = root.attributes.find(a => a.key === 'http.route')
-  const route = attribute && 'stringValue' in attribute.value ? attribute.value.stringValue : undefined
+  const route = text(root, 'http.route')
+  const clientAddress = text(root, 'client.address')
   const unmatched = status === 405 || status === 404 && !route
   if (!route && !unmatched) return
   // Node never sends a body for these, whatever the service writes.
@@ -61,6 +67,7 @@ export function httpEvent(root: Span, request: IncomingMessage, response: Server
     // Not a wildcard such as /*, which can be a real route.
     operation: [{ key: 'method', value: request.method! }, { key: 'route', value: route || '/{unmatched}' }],
     unmatched,
+    ...clientAddress && { clientAddress },
     parts: [...structure, { name: 'response', encoding: 1, origin: 1, pairs: [
       { key: 'status', value: String(status) }, { key: 'size', value: String(size) },
     ] }],

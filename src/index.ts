@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { observeModules } from './drivers.js'
+import { clientReader, type ReadClient } from './client-address.js'
 import { eventsEnabled } from './http-event.js'
 import { observeHttp } from './http.js'
 import { openQueue, type Options } from './processor.js'
@@ -12,11 +13,18 @@ export type { Options }
 /** Start once per process or worker. Enrollment runs in the background. */
 export function register(options: Options = {}) {
   if (sensor()) return
+  let client: ReadClient | undefined
+  try {
+    client = clientReader(options)
+  } catch {
+    console.warn('[Ember] trustedProxies (EMBER_TRUSTED_PROXIES) must be networks such as 10.0.0.0/8; tracing disabled.')
+    return
+  }
   const queue = openQueue(options)
   if (!queue) return
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context })
-  observeHttp(queue, context, eventsEnabled(options.http))
+  observeHttp(queue, context, eventsEnabled(options.http), client)
   observeModules(createRequire(resolve(process.argv[1] || 'package.json')))
   process.once('beforeExit', flush)
 }
