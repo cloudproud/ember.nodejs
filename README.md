@@ -24,6 +24,10 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
 ## Upgrading
 
+### From 0.6.0
+
+The SDK now sends the address each request comes from, on its span and its HTTP event. Ember reads only a keyed hash of it. Before you upgrade, set `EMBER_TRUSTED_PROXIES` if a load balancer or CDN is in front of the service, or `EMBER_CLIENT_ADDRESS=0` to keep sending no address. See [Client addresses](#client-addresses).
+
 ### From 0.5.0
 
 HTTP events are on by default: each answered request on a known route, and each 404 or 405, sends [one event](#http-events) beside its span. Events now also hold the names and types of path and query parameters and the declared format and size of the body, never their values. Expect about one more item per request in `getStats()` and in the queue. To keep the old behavior, set `EMBER_HTTP_EVENTS=0` or call `register({ http: false })`. `EMBER_HTTP_EVENTS=1` is no longer needed. Tracing, routes and the connection key are unchanged.
@@ -49,7 +53,7 @@ Only the first valid template is used. Use a slash followed by up to 127 letters
 
 ## What gets sent
 
-- HTTP/1 requests served by Node HTTP or HTTPS: method, route template when available, response status and timing. Valid incoming W3C version 00 `traceparent` IDs are preserved. No request or response bodies, raw URLs, cookies, authorization values, stack traces or exception messages. Response sizes, and names and types of parameters, are sent only with the HTTP events below.
+- HTTP/1 requests served by Node HTTP or HTTPS: method, route template when available, response status, timing and the [address](#client-addresses) they came from. Valid incoming W3C version 00 `traceparent` IDs are preserved. No request or response bodies, raw URLs, cookies, authorization values, stack traces or exception messages. Response sizes, and names and types of parameters, are sent only with the HTTP events below.
 - `fetch` (Undici) and Node HTTP/HTTPS calls under a request: peer, method, status and timing. Work that starts within five seconds after the response still belongs to its request. Ember does not change outgoing headers.
 - Supported service-installed drivers: `pg` 8, `mysql2` 3, `mongodb` 7 and `ioredis` 5. The SDK hooks driver methods, including pooled connections, and records the database system, recognized operation, outcome, timing and available peer metadata, including unix sockets. A failed `pg` or pooled `mysql2` connection attempt is a failed database span. Bundled or private driver copies may be missed. ORMs are covered only through an instrumented driver. The Ember SQL parser normalizes PostgreSQL and MySQL statements up to 8 KiB locally. No bound parameters, results, MongoDB documents or Redis arguments are collected.
 
@@ -61,15 +65,37 @@ The SDK sends one HTTP event per answered request beside its span, so Ember can 
 
 - a generated event ID, the start time, and the trace and span ID of the request's span;
 - the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route its route is sent as `/{unmatched}`, never the path;
+- the address the request came from, unless you [turn that off](#client-addresses);
 - the response status and the number of body bytes the service sent, after its own compression;
 - on a matched route, the names of its path parameters and of the query parameters, each with a type in place of its value: `empty`, `boolean`, `number`, `uuid`, `string`, or `list` for a wildcard;
 - on a matched route, the request body's format (JSON, form, multipart or other) and size as its headers declare them. The body is not read.
 
 Clients choose query names, so a name that does not look like a field name, such as an email address or a long number, is sent as `{other}`. At most 64 query parameters and 8 KiB of the query are described. Path parameters are left out when the template does not line up with the path, as with optional segments.
 
-An event never holds a URL, path or query value, header, cookie, request or response body, request ID, client address or user. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event. With plain `node:http` or another router, call [`setRoute`](#routes) to get events for matched requests.
+An event never holds a URL, path or query value, header, cookie, request or response body, request ID or user. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event. With plain `node:http` or another router, call [`setRoute`](#routes) to get events for matched requests.
 
 In a Next.js application use only [`@cloudproud/ember.nextjs`](https://github.com/cloudproud/ember.nextjs). Where both are loaded in one process, this SDK leaves incoming requests to it, so each is captured once. If [ember-envoy](https://github.com/cloudproud/ember.envoy) captures the same service, turn HTTP events off in one of the two.
+
+## Client addresses
+
+On by default. Ember notices a caller that asks far too much of your service, such as a scan or password guessing, by the address its requests come from. The SDK sends that address as `client.address` on the request's span and with its HTTP event.
+
+- **What Ember can read:** a hash of the address under your tenant's key, equal for equal addresses, and on the span also its length and shape, such as `9.9.9.9`. The address itself leaves your process only inside the encrypted evidence, which people with the right permission can reveal for a recorded investigation. There are few enough IPv4 addresses to try them all with the tenant's key, so set an [identity key](#redact-values) if Ember must not be able to find the address: hash and evidence then hold only your HMAC of it.
+- **Which address:** the other end of the connection. Anyone can write `X-Forwarded-For`, so the SDK ignores it unless the connection comes from a proxy you trust. Behind a load balancer or CDN, name their networks, or all requests seem to come from the proxy:
+
+  ```sh
+  EMBER_TRUSTED_PROXIES="10.0.0.0/8, fd00::/8"
+  ```
+
+  The SDK then reads `Forwarded`, else `X-Forwarded-For`, from the nearest hop back to the first address outside these networks. A hop that is no address ends the search at the last one read. Name only proxies that set or append to these headers themselves.
+- **No address** is sent when there is none to trust: on a unix socket, and on Vercel and AWS Lambda, whose functions see only a launcher on their own machine. There the SDK never sends the launcher's address, and forwarding headers count only if you name the launcher's address as a trusted proxy.
+
+| `register` option | Environment | |
+|---|---|---|
+| `trustedProxies` | `EMBER_TRUSTED_PROXIES` | Networks or single addresses, separated by commas, or an array of them. None by default. With an invalid one the SDK logs that and stays inactive. |
+| `clientAddress` | `EMBER_CLIENT_ADDRESS` | `false`, or any value but empty, `1` and `true`, sends no address at all. |
+
+An option beats its variable: `register({ trustedProxies: ['10.0.0.0/8'] })`. A redaction rule `span.client.address` hides the address on spans only, so use the opt-out to send none.
 
 ## Redact values
 
@@ -93,7 +119,7 @@ EMBER_REDACT="span.db.*, !span.db.connection.id, span.server.address"
 - A generic name such as `value` says nothing about its content, so it stays readable. Name it by its path: `span.app.value`, or `span.app.config.value` and `span.app.items[].value` inside maps and arrays.
 - SQL literals, comments and bound parameters never leave the process, so `PASSWORD '…'` and `IDENTIFIED BY '…'` need no rule. Identifiers and unquoted words stay in the template: remove it with `span.db.query.template` if yours hold secrets.
 - You can share one `EMBER_REDACT` between services with different Ember SDKs. Rules for `header.` or `body.` fields are accepted and match nothing here, because this SDK records none of them. Rules for `path.` or `query.` hide the type of a parameter in HTTP events, never its name.
-- The identity key replaces `enduser.id` and `user.id` with the HMAC-SHA256 of `user:VALUE`, and client addresses such as `client.address` and `network.peer.address` with that of `address:VALUE`. The SDK records none of these attributes itself today, so the key changes nothing it sends yet. Ember never receives the key, and a new key makes every identity new.
+- The identity key replaces `enduser.id` and `user.id` with the HMAC-SHA256 of `user:VALUE`, and client addresses such as `client.address` and `network.peer.address` with that of `address:VALUE`. Of these the SDK itself records only `client.address`; the address in an HTTP event is replaced the same way. Ember never receives the key, and a new key makes every identity new.
 - With invalid rules, an unusable key or an unreadable key file the SDK sends no spans or events, logs which setting it could not apply and stays inactive until a restart. The service keeps working.
 
 ## Background jobs
@@ -110,7 +136,7 @@ Its database, HTTP and `traceClient` calls attach to the job as they do to a req
 
 ## Delivery
 
-A worker registers with `/v1/instances`, uses Ember's WebAssembly core to redact and seal spans locally, and sends signed batches to `/v1/capture`. Route templates, job and step names, service names, methods, response status codes and database/RPC selectors are readable, and so are the status and size of HTTP events. Peer addresses and normalized SQL templates are hashed in the redacted data. No plaintext fallback. Node may print an experimental WASI warning.
+A worker registers with `/v1/instances`, uses Ember's WebAssembly core to redact and seal spans locally, and sends signed batches to `/v1/capture`. Route templates, job and step names, service names, methods, response status codes and database/RPC selectors are readable, and so are the status and size of HTTP events. Client and peer addresses and normalized SQL templates are hashed in the redacted data. No plaintext fallback. Node may print an experimental WASI warning.
 
 Requests never wait for the platform. The in-memory queue holds at most 4 MiB or 8192 spans and events including in-flight work. Full queues drop new ones. Transient retries reuse sealed bytes and the idempotency key. A natural Node exit triggers a bounded flush. On graceful shutdown, stop serving, then `await flush()` from the package to wait up to four seconds for queued spans. Forced termination can lose spans. The SDK does not install signal handlers.
 

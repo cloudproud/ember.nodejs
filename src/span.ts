@@ -67,7 +67,8 @@ export function routePattern(path: unknown) {
 type Attribute = { key: string; value: { stringValue: string } | { intValue: string } }
 
 // The worker encodes this bounded record in the local protobuf format expected
-// by edge_core. Only structural labels belong here; never retain an HTTP object.
+// by edge_core, which keeps the client's address as a keyed hash and seals the rest.
+// Otherwise only structural labels belong here; never retain an HTTP object.
 export class Span {
   readonly traceId: string
   readonly spanId = randomBytes(8).toString('base64')
