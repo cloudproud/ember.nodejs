@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { once } from 'node:events'
 import { request } from 'node:http'
 import { createRequire } from 'node:module'
-import golden from './vectors/operations.json' with { type: 'json' }
+import golden from '../data/runtime/proto/vectors/operations.json' with { type: 'json' }
 import { observeHttp } from '../dist/http.js'
 import { instrumentExpress } from '../dist/express.js'
 import { install } from '../dist/span.js'
@@ -16,7 +16,7 @@ const items = []
 const queue = { enqueue(item) { items.push(structuredClone(item)) }, async forceFlush() {} }
 const context = new AsyncLocalStorage()
 install({ queue, context })
-observeHttp(queue, context, true)
+observeHttp(queue, context, { events: true })
 instrumentExpress('express', express)
 
 /** The event of `case` sent to `server`, or null: its span ends last. */

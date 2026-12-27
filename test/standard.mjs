@@ -23,7 +23,7 @@ function check(t, what, content) {
   const file = join(dir, 'input.json')
   writeFileSync(file, content)
   // The operation standard's own checker, for an adapter that sends structure without values. Needs Python 3.
-  const checker = fileURLToPath(new URL('./conformance/operations.py', import.meta.url))
+  const checker = fileURLToPath(new URL('../data/runtime/proto/conformance/operations.py', import.meta.url))
   const { status, stdout, stderr } = spawnSync('python3', [checker, what, file, '--capture', 'structural'], { encoding: 'utf8' })
   assert.equal(status, 0, stdout + stderr)
   t.diagnostic(stdout.trim())

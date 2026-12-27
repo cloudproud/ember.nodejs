@@ -24,7 +24,7 @@ check-runtime: core
 lint:
 	node_modules/.bin/tsc --noEmit
 
-test:
+test: runtime
 	npm test
 
 # The tarball installs and loads with every package manager on an image without Git, without running build scripts.

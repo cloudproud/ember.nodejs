@@ -13,7 +13,7 @@ import { observeHttp } from '../dist/http.js'
 import { install } from '../dist/span.js'
 import { requestPath } from '../dist/structure.js'
 import { edge } from './edge.mjs'
-import vectors from './vectors/fingerprint.json' with { type: 'json' }
+import vectors from '../data/runtime/proto/vectors/fingerprint.json' with { type: 'json' }
 
 const environment = {
   EMBER_JA4_HEADER: undefined, EMBER_TRUSTED_PROXIES: undefined, EMBER_UNMATCHED_PATHS: undefined, EMBER_REDACT: undefined,
