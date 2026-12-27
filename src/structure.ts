@@ -12,6 +12,7 @@ export interface Part {
 
 const maxQuery = 8192
 const maxPairs = 64
+const maxPath = 1024
 
 // The word itself is sent, so a profile learns that `page` is a number and notices when it is text.
 function typeOf(value: string) {
@@ -74,6 +75,22 @@ export function queryPart(url: string): Part {
     pairs.push({ key: field.includes('=') ? fieldName(name) : '{other}', value: typeOf(value) })
   }
   return { name: 'query', encoding: 1, pairs, ...truncated && { truncated } }
+}
+
+/** Node reads the bytes of a header or request line as Latin-1. */
+export function utf8(text: string) {
+  return /[^\x00-\x7f]/.test(text) ? Buffer.from(text, 'latin1').toString() : text
+}
+
+/** The path a client asked for. Scanners choose what it holds, so nothing in it may throw. */
+export function requestPath(url: string) {
+  // A request meant for a proxy names a whole URL.
+  let path = url.split('?', 1)[0].replace(/^[a-z][a-z\d+.-]*:\/\/[^/]*/i, '')
+  // With one invalid escape, the others may be meant as they are too.
+  if (!/%(?![\da-f]{2})/i.test(path)) path = path.replace(/%(..)/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+  path = utf8(path)
+  if (Buffer.byteLength(path) > maxPath) path = path.slice(0, new TextEncoder().encodeInto(path, new Uint8Array(maxPath)).read)
+  return path || '/'
 }
 
 /** Only what the headers declare; the body is never read. A chunked body has no declared size. */

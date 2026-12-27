@@ -5,6 +5,7 @@ import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
 import type { FastifyInstance } from 'fastify'
 import { expressRoute } from './express.js'
 import type { ReadClient } from './client-address.js'
+import type { ReadFingerprint } from './fingerprint.js'
 import { countBody, httpEvent } from './http-event.js'
 import type { Queue } from './processor.js'
 import { active, remoteParent, routePattern, Span } from './span.js'
@@ -12,6 +13,14 @@ import { active, remoteParent, routePattern, Span } from './span.js'
 interface ServerEvent {
   request: IncomingMessage & { route?: { path?: unknown; stack?: unknown } }
   response: ServerResponse
+}
+interface Capture {
+  /** Send an HTTP event beside each request's span. */
+  events?: boolean
+  /** Name an unmatched request by its path. */
+  paths?: boolean
+  client?: ReadClient
+  fingerprint?: ReadFingerprint
 }
 interface ClientEvent {
   request: ClientRequest | { origin: string | URL; method: string }
@@ -48,7 +57,7 @@ function peer(span: Span, request: ClientRequest) {
 // The Next.js SDK in the same process captures the same requests, with Next.js' own routes.
 const nextjs = Symbol.for('@cloudproud/ember.nextjs.sensor')
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events: boolean, client?: ReadClient) {
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { events, paths = true, client, fingerprint }: Capture = {}) {
   const routes = new WeakMap<IncomingMessage, string>()
   listen<{ fastify: FastifyInstance }>('fastify.initialization', ({ fastify }) => {
     fastify.addHook('onRequest', (request, _reply, done) => {
@@ -65,6 +74,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, even
     root.method(request.method)
     const address = client?.(request)
     if (address) root.text('client.address', address)
+    fingerprint?.(request, root)
     context.enterWith(root)
     keepContext(request, context, root)
     keepContext(response, context, root)
@@ -81,7 +91,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, even
         root.route(expressRoute(request) ?? (Array.isArray(route?.stack) ? routePattern(route.path) : routes.get(request)))
       } catch { /* a framework may expose route through an accessor */ }
       root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
-      const event = size && httpEvent(root, request, response, size(), url)
+      const event = size && httpEvent(root, request, response, size(), url, paths)
       if (event) queue.enqueue(event)
     }
     response.once('finish', complete)

@@ -129,9 +129,9 @@ test('Fastify reports the route template and failure, not the exception', { time
 test('CommonJS preload handles manual routes and flushes on natural exit', { timeout: 10000 }, async t => {
   const { url, stop, platform } = await start(t, 'http')
   assert.equal(await (await fetch(`${url}/orders/private-value`)).text(), 'ok')
-  assert.equal((await fetch(`${url}/private-value`)).status, 404)
+  assert.equal((await fetch(`${url}/missing`)).status, 404)
   const spans = await stop(3, 2)
-  assert.deepEqual(platform.events.map(e => [e.operation[1].value, !!e.unmatched]), [['/orders/:id', false], ['/{unmatched}', true]])
+  assert.deepEqual(platform.events.map(e => [e.operation[1].value, !!e.unmatched]), [['/orders/:id', false], ['/missing', true]])
   const root = spans.find(s => attr(s, 'http.route') === '/orders/:id')
   const client = spans.find(s => attr(s, 'rpc.system.name') === 'grpc')
   assert.ok(client.parentSpanId.equals(root.spanId))

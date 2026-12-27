@@ -3,7 +3,8 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { observeModules } from './drivers.js'
 import { clientReader, type ReadClient } from './client-address.js'
-import { eventsEnabled } from './http-event.js'
+import { fingerprintReader, type ReadFingerprint } from './fingerprint.js'
+import { eventsEnabled, pathsEnabled } from './http-event.js'
 import { observeHttp } from './http.js'
 import { openQueue, type Options } from './processor.js'
 import { active, install, sensor, Span } from './span.js'
@@ -14,8 +15,10 @@ export type { Options }
 export function register(options: Options = {}) {
   if (sensor()) return
   let client: ReadClient | undefined
+  let fingerprint: ReadFingerprint
   try {
     client = clientReader(options)
+    fingerprint = fingerprintReader(options)
   } catch {
     console.warn('[Ember] trustedProxies (EMBER_TRUSTED_PROXIES) must be networks such as 10.0.0.0/8; tracing disabled.')
     return
@@ -24,7 +27,9 @@ export function register(options: Options = {}) {
   if (!queue) return
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context })
-  observeHttp(queue, context, eventsEnabled(options.http), client)
+  observeHttp(queue, context, {
+    events: eventsEnabled(options.http), paths: pathsEnabled(options.unmatchedPaths), client, fingerprint,
+  })
   observeModules(createRequire(resolve(process.argv[1] || 'package.json')))
   process.once('beforeExit', flush)
 }
@@ -33,6 +38,14 @@ export function register(options: Options = {}) {
 export function setRoute(template: string) {
   const span = active()
   if (span?.kind === 2) span.route(template)
+}
+
+/**
+ * Name something the client's software shows of itself, such as the version of your app, so that Ember can follow a
+ * client that changes its address. The last value of a key wins, also over the SDK's own. Never pass who the user is.
+ */
+export function setFingerprint(key: string, value: string) {
+  active()?.root.fingerprint(key, value)
 }
 
 /** Counts of spans and HTTP events since registration, including any batch in flight. */

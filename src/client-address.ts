@@ -1,11 +1,13 @@
 import type { IncomingMessage } from 'node:http'
-import { BlockList, isIPv4, isIPv6 } from 'node:net'
+import { BlockList, isIPv4, isIPv6, type Socket } from 'node:net'
 
 export interface ClientOptions {
   /** Send the address each request came from, on its span and its HTTP event. Defaults to `EMBER_CLIENT_ADDRESS`, else `true`. */
   clientAddress?: boolean
   /** Networks of the proxies in front of the service, such as `10.0.0.0/8`. Only their forwarding headers are read. Defaults to `EMBER_TRUSTED_PROXIES`. */
   trustedProxies?: string | string[]
+  /** Header in which a trusted proxy gives the JA4 digest of the client's TLS handshake. Defaults to `EMBER_JA4_HEADER`, else none. */
+  ja4Header?: string
 }
 
 /** Reads the client of a request when it arrives: once it is closed, its socket has no address. */
@@ -57,12 +59,23 @@ function forwarded({ headers }: IncomingMessage) {
 }
 
 // These run a function behind a server of their own in the same machine, so its connections come from there.
-const launched = () => !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
+export const launched = () => !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
+
+const trustedNetworks = (options: ClientOptions) => networks(options.trustedProxies ?? process.env.EMBER_TRUSTED_PROXIES ?? '')
+
+/** Whether the other end of a connection is a trusted proxy. Throws when these are not networks. */
+export function trustedPeer(options: ClientOptions) {
+  const isTrusted = trustedNetworks(options)
+  return ({ remoteAddress }: Socket) => {
+    const peer = parse(remoteAddress ?? '')
+    return !!peer && isTrusted(peer)
+  }
+}
 
 /** Throws when the trusted proxies are not networks. Undefined after an opt-out. */
 export function clientReader(options: ClientOptions = {}): ReadClient | undefined {
   if (!(options.clientAddress ?? /^(?:1|true)?$/i.test(process.env.EMBER_CLIENT_ADDRESS?.trim() ?? ''))) return
-  const isTrusted = networks(options.trustedProxies ?? process.env.EMBER_TRUSTED_PROXIES ?? '')
+  const isTrusted = trustedNetworks(options)
   const hidden = launched()
   return request => {
     const peer = parse(request.socket.remoteAddress ?? '')
