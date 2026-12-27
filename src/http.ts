@@ -4,6 +4,7 @@ import type { EventEmitter } from 'node:events'
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
 import type { FastifyInstance } from 'fastify'
 import { expressRoute } from './express.js'
+import type { ReadClient } from './client-address.js'
 import { countBody, httpEvent } from './http-event.js'
 import type { Queue } from './processor.js'
 import { active, remoteParent, routePattern, Span } from './span.js'
@@ -47,7 +48,7 @@ function peer(span: Span, request: ClientRequest) {
 // The Next.js SDK in the same process captures the same requests, with Next.js' own routes.
 const nextjs = Symbol.for('@cloudproud/ember.nextjs.sensor')
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events: boolean) {
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events: boolean, client?: ReadClient) {
   const routes = new WeakMap<IncomingMessage, string>()
   listen<{ fastify: FastifyInstance }>('fastify.initialization', ({ fastify }) => {
     fastify.addHook('onRequest', (request, _reply, done) => {
@@ -62,6 +63,8 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, even
     const header = request.headers.traceparent
     const root = new Span('request', 2, typeof header === 'string' ? remoteParent(header) : undefined)
     root.method(request.method)
+    const address = client?.(request)
+    if (address) root.text('client.address', address)
     context.enterWith(root)
     keepContext(request, context, root)
     keepContext(response, context, root)

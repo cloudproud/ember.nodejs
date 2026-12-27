@@ -95,7 +95,7 @@ test('no credential a request carries is exported; rules reach the preloaded ser
   const spans = await stop(6, 2)
   assert.equal(platform.opened.length, 6)
   for (const evidence of platform.opened) assert.doesNotMatch(evidence, /127\.0\.0\.1/)
-  assert.equal(platform.opened.filter(evidence => evidence.includes('[redacted]')).length, 4)
+  assert.equal(platform.opened.filter(evidence => evidence.includes('[redacted]')).length, 6)
   for (const span of spans) {
     assert.equal(attr(span, 'http.response.status_code'), '200')
     assert.equal(attr(span, 'http.request.method'), span.kind === 2 ? 'POST' : 'GET')
