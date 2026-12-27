@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Span } from './span.js'
-import { bodyPart, pathPart, queryPart, type Part } from './structure.js'
+import { bodyPart, pathPart, queryPart, requestPath, type Part } from './structure.js'
 
-/** Without a setting events are on. Only `1` and `true` turned them on explicitly; any other value is an opt-out. */
-export function eventsEnabled(option?: boolean) {
-  return option ?? /^(?:1|true)?$/i.test(process.env.EMBER_HTTP_EVENTS?.trim() ?? '')
-}
+/** Without a setting both are on. Only `1` and `true` turn them on explicitly; any other value is an opt-out. */
+const enabled = (option: boolean | undefined, variable = '') => option ?? /^(?:1|true)?$/i.test(variable.trim())
+export const eventsEnabled = (option?: boolean) => enabled(option, process.env.EMBER_HTTP_EVENTS)
+export const pathsEnabled = (option?: boolean) => enabled(option, process.env.EMBER_UNMATCHED_PATHS)
 
-/** One request beside its span: names and types of what the client sent and the address it came from, but no value, header or user. */
+/**
+ * One request beside its span: names and types of what the client sent, the address it came from and what its software
+ * shows of itself, and the path when no route matched, but no other value, cookie or user.
+ */
 export interface HttpEvent {
   id: string
   ts: number
+  durationUs: number
   traceId: string
   spanId: string
   traceSampled: boolean
@@ -20,6 +24,7 @@ export interface HttpEvent {
   operation: { key: string; value: string }[]
   unmatched: boolean
   clientAddress?: string
+  fingerprint: { key: string; value: string }[]
   parts: Part[]
 }
 
@@ -43,8 +48,8 @@ function text(root: Span, key: string) {
   return attribute && 'stringValue' in attribute.value ? attribute.value.stringValue : undefined
 }
 
-/** The event of a request that was answered, on a known route or as unmatched. `url` is the request's as received. */
-export function httpEvent(root: Span, request: IncomingMessage, response: ServerResponse, written: number, url: string): HttpEvent | undefined {
+/** The event of a finished request that was answered, on a known route or as unmatched. `paths` names one without a route by its path. `url` is the request's as received. */
+export function httpEvent(root: Span, request: IncomingMessage, response: ServerResponse, written: number, url: string, paths: boolean): HttpEvent | undefined {
   if (!response.headersSent) return
   const status = response.statusCode
   const route = text(root, 'http.route')
@@ -60,14 +65,19 @@ export function httpEvent(root: Span, request: IncomingMessage, response: Server
   return {
     id: randomUUID(),
     ts: Number(BigInt(root.startTimeUnixNano) / 1_000_000n),
+    durationUs: Number((BigInt(root.endTimeUnixNano!) - BigInt(root.startTimeUnixNano)) / 1000n),
     traceId: Buffer.from(root.traceId, 'base64').toString('hex'),
     spanId: Buffer.from(root.spanId, 'base64').toString('hex'),
     traceSampled: true,
     source: 'http',
-    // Not a wildcard such as /*, which can be a real route.
-    operation: [{ key: 'method', value: request.method! }, { key: 'route', value: route || '/{unmatched}' }],
+    // The placeholder is no wildcard such as /*, which can be a real route.
+    operation: [
+      { key: 'method', value: request.method! },
+      { key: 'route', value: route || (paths ? requestPath(url) : '/{unmatched}') },
+    ],
     unmatched,
     ...clientAddress && { clientAddress },
+    fingerprint: root.pairs(),
     parts: [...structure, { name: 'response', encoding: 1, origin: 1, pairs: [
       { key: 'status', value: String(status) }, { key: 'size', value: String(size) },
     ] }],

@@ -10,6 +10,8 @@ export interface Options extends ClientOptions {
   apiUrl?: string
   /** Also send each request's route, structure without values, response status and size as an HTTP event. Defaults to `EMBER_HTTP_EVENTS`, else `true`. */
   http?: boolean
+  /** Name a request that no route matched by its path in its HTTP event. Defaults to `EMBER_UNMATCHED_PATHS`, else `true`. */
+  unmatchedPaths?: boolean
   /** Rules for values to remove before anything is hashed or sealed, such as `span.db.namespace`. Defaults to `EMBER_REDACT`. */
   redact?: string | string[]
   /** Secret HMAC key of 32-1024 bytes that replaces user ids and client addresses. Defaults to `EMBER_IDENTITY_KEY` or the file `EMBER_IDENTITY_KEY_FILE`. */

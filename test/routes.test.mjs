@@ -13,7 +13,7 @@ const spans = []
 const queue = { enqueue(span) { spans.push(span) } }
 const context = new AsyncLocalStorage()
 install({ queue, context })
-observeHttp(queue, context, false)
+observeHttp(queue, context)
 instrumentExpress('express', express)
 
 async function routes(server, paths) {
