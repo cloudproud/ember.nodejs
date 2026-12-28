@@ -61,7 +61,22 @@ Only the first valid template is used. Use a slash followed by up to 127 letters
 - `fetch` (Undici) and Node HTTP/HTTPS calls under a request: peer, method, status and timing. Work that starts within five seconds after the response still belongs to its request. Ember does not change outgoing headers.
 - Supported service-installed drivers: `pg` 8, `mysql2` 3, `mongodb` 7 and `ioredis` 5. The SDK hooks driver methods, including pooled connections, and records the database system, recognized operation, outcome, timing and available peer metadata, including unix sockets. A failed `pg` or pooled `mysql2` connection attempt is a failed database span. Bundled or private driver copies may be missed. ORMs are covered only through an instrumented driver. The Ember SQL parser normalizes PostgreSQL and MySQL statements up to 8 KiB locally. No bound parameters, results, MongoDB documents or Redis arguments are collected.
 
-For unsupported clients, wrap an async call with `traceClient({ db: 'postgresql', operation: 'SELECT' }, () => loadOrder(id))` or `traceClient({ rpc: 'grpc' }, () => loadOrder(id))`, and a queue publish with `traceClient({ queue: 'kafka' }, () => publish(order))`. Use only static selectors. A manual database span suppresses nested automatic database spans.
+Use static selectors for RPC and queue calls, such as `traceClient({ rpc: 'grpc' }, () => loadOrder(id))` and `traceClient({ queue: 'kafka' }, () => publish(order))`.
+
+For `pg` and `mysql2`, use the automatic spans. In an investigation, look for `db.query.template` and the available database and peer attributes. When the driver supplies a count, `db.response.returned_rows` tells you how many rows a SELECT returned and `db.response.affected_rows` how many rows a write affected. The SDK doesn't send row contents. To remove templates or counts before sealing, set `EMBER_REDACT=span.db.query.template,span.db.response.*`.
+
+If you already wrap a call in `traceClient`, the first SQL query with the same system and operation adds its details to the wrapper. Other SQL queries get separate spans. For a driver the SDK can't observe, pass the parameterized statement as `sql` and bind values only in your driver call:
+
+```js
+import { traceClient } from '@cloudproud/ember.nodejs'
+
+export function loadOrder(client, id) {
+  const sql = 'SELECT status FROM orders WHERE id = $1'
+  return traceClient({ db: 'postgresql', operation: 'SELECT', sql }, () => client.query(sql, [id]))
+}
+```
+
+Use `postgresql`, `mysql` or `mariadb` and a static operation matching the SQL command. Without a driver hook or `sql`, the span has only the selectors, timing and outcome. The SDK sends a normalized template, never the original statement as a fallback. Identifiers remain in the template, so keep secrets out of table and column names.
 
 ### HTTP events
 

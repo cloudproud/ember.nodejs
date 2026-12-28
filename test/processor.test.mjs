@@ -71,6 +71,31 @@ test('401 re-enrolls and resends identical sealed bytes; database selectors rema
   await queue.shutdown()
 })
 
+test('only sealed evidence identifies the two SELECTs, unless the operator removes templates', async t => {
+  for (const redact of ['', 'span.db.query.template']) {
+    const platform = await edge(t)
+    process.env.EMBER_KEY = platform.key
+    const queue = openQueue({ redact })
+    const context = new AsyncLocalStorage()
+    install({ queue, context })
+    await context.run(new Span('request', 2), async () => {
+      for (const table of ['lists', 'members']) {
+        const sql = `SELECT id FROM ${table} WHERE name = 'private-value'`
+        await traceClient({ db: 'postgresql', operation: 'SELECT', sql }, async () => {})
+      }
+    })
+    await queue.shutdown()
+    const templates = platform.spans.map(s => s.attributes.find(a => a.key === 'db.query.template'))
+    assert.equal(templates.length, 2)
+    assert.ok(templates.every(a => a.hash && !a.value))
+    assert.equal(templates[0].hash === templates[1].hash, !!redact)
+    for (const [i, table] of ['lists', 'members'].entries()) {
+      assert.equal(platform.opened[i].includes(`SELECT id FROM ${table} WHERE name = ?`), !redact)
+      assert.equal(platform.opened[i].includes('[redacted]'), !!redact)
+    }
+  }
+})
+
 test('transient failure retains sealed bytes, then drains a second batch without losing spans', async t => {
   const platform = await edge(t, { firstStatus: 503 })
   process.env.EMBER_KEY = platform.key

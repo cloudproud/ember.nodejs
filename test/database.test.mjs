@@ -33,5 +33,44 @@ test('SQL structure is normalized before enqueue; no literal, parameter or untru
   assert.equal(operation(4), 'SELECT')
   assert.equal(operation(5), undefined)
   assert.equal(operation(6), 'DELETE')
+  assert.equal(template(6), 'DELETE FROM orders')
+  assert.doesNotMatch(JSON.stringify(spans), /private-value/)
+})
+
+test('overlapping queries in one wrapper keep their own counts, peers and templates', async () => {
+  const spans = []
+  const context = new AsyncLocalStorage()
+  install({ context, queue: { enqueue(span) { spans.push(span) } } })
+  await context.run(new Span('request', 2), () => traceClient({ db: 'mysql', operation: 'SELECT' }, async () => {
+    const first = startDatabase({ system: 'mysql', sql: 'SELECT id FROM lists', database: 'shop' })
+    const next = startDatabase({ system: 'mysql', sql: 'SELECT id FROM members', database: 'accounts' })
+    next(false, [], [{}])
+    first(false, [{ id: 'private-value' }], [{}])
+  }))
+  const [child, wrapper] = spans
+  assert.equal(child.parentSpanId, wrapper.spanId)
+  assert.deepEqual(spans.map(s => s.attributes.map(a => Object.values(a.value)[0])), [
+    ['mysql', 'SELECT', 'SELECT id FROM members', 'accounts', '0'],
+    ['mysql', 'SELECT', 'SELECT id FROM lists', 'shop', '1'],
+  ])
+})
+
+test('manual SQL accepts a matching dialect and verb, never a raw fallback', async () => {
+  const spans = []
+  const context = new AsyncLocalStorage()
+  install({ context, queue: { enqueue(span) { spans.push(span) } } })
+  await context.run(new Span('request', 2), async () => {
+    for (const [db, sql] of [
+      ['postgresql', 'SELECT id FROM lists WHERE name = $$private-value$$'],
+      ['mariadb', 'SELECT id FROM lists WHERE name = "private-value"'],
+      ['mysql', "SELECT 'private-value"],
+      ['postgresql', 'SELECT ' + 'x'.repeat(8192)],
+      ['redis', 'SELECT private-value'],
+      ['postgresql', 'UPDATE private-value SET n = 1'],
+    ]) await traceClient({ db, operation: 'SELECT', sql }, async () => {})
+  })
+  const template = 'SELECT id FROM lists WHERE name = ?'
+  assert.deepEqual(spans.map(s => s.attributes.find(a => a.key === 'db.query.template')?.value.stringValue),
+    [template, template, undefined, undefined, undefined, undefined])
   assert.doesNotMatch(JSON.stringify(spans), /private-value/)
 })

@@ -7,6 +7,7 @@ import { fingerprintReader, type ReadFingerprint } from './fingerprint.js'
 import { eventsEnabled, pathsEnabled } from './http-event.js'
 import { observeHttp } from './http.js'
 import { openQueue, type Options } from './processor.js'
+import { manualDatabase } from './database.js'
 import { active, install, sensor, Span } from './span.js'
 
 export type { Options }
@@ -71,18 +72,17 @@ async function runSpan<T>(span: Span, run: () => T | Promise<T>): Promise<T> {
   }
 }
 
-type Client = { db: string; operation: string } | { rpc: string } | { queue: string }
+type Client = { db: string; operation: string; sql?: string } | { rpc: string } | { queue: string }
 const selector = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
 
-/** Trace an async database call, RPC or queue publish with static selectors. Never pass a query or arguments. */
+/** Use static selectors. For an unsupported SQL driver, pass the parameterized statement in sql, never its arguments. */
 export async function traceClient<T>(client: Client, run: () => Promise<T>): Promise<T> {
   const parent = active()
   if (!parent) return run()
   const span = new Span('client', 'queue' in client ? 4 : 3, parent)
   if ('db' in client) {
     if (!selector.test(client.db) || !selector.test(client.operation)) return run()
-    span.text('db.system.name', client.db)
-    span.text('db.operation.name', client.operation)
+    manualDatabase(span, client.db, client.operation, client.sql)
   } else if ('queue' in client) {
     if (!selector.test(client.queue)) return run()
     span.text('messaging.system', client.queue)

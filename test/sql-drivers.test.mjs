@@ -6,6 +6,7 @@ import { createServer } from 'node:net'
 import pg from 'pg'
 import mysql from 'mysql2'
 import mysqlPromise from 'mysql2/promise'
+import { traceClient } from '@cloudproud/ember.nodejs'
 import { install, Span } from '../dist/span.js'
 import { instrumentSql } from '../dist/sql-drivers.js'
 
@@ -94,14 +95,15 @@ function mysqlPeer(stream) {
 }
 
 test('mysql2/promise alone instruments queued pools and checked-out connections once', async t => {
-  const { run, release, check } = capture('mysql2/promise', mysqlPromise)
+  const { run, release, check, spans } = capture('mysql2/promise', mysqlPromise)
   const pool = mysqlPromise.createPool({ ...await listen(t, mysqlPeer), connectionLimit: 1 })
   t.after(() => pool.end())
   const held = await pool.getConnection()
-  const queued = run(() => pool.query('SELECT ?', ['private-value']))
+  const queued = run(() => pool.query('DELETE FROM orders WHERE id = ?', ['private-value']))
   release(() => held.release())
   const [result] = await queued
   assert.equal(result.affectedRows, 1)
+  assert.equal(attributes(spans[0])['db.response.affected_rows'], '1')
   await run(() => assert.rejects(pool.execute('SELECT ?', [1]), { errno: 1064 }))
   const connection = await pool.getConnection()
   try {
@@ -140,6 +142,37 @@ test('mysql2 preserves callback receivers, streams, synchronous throws and .prom
 })
 
 const attributes = span => Object.fromEntries(span.attributes.map(a => [a.key, Object.values(a.value)[0]]))
+
+test('two wrapped pg reads retain separate templates, peers and row counts without duplicate spans', async t => {
+  const { run, spans, check } = capture('pg', pg)
+  const address = await listen(t, socket => {
+    const ready = Buffer.from('5a0000000549', 'hex')
+    socket.on('data', data => {
+      if (data[0] === 0x58) return
+      if (data[0] === 0x51) socket.write(Buffer.from('430000000d53454c454354203000', 'hex')) // SELECT 0
+      socket.write(ready)
+    })
+  })
+  const pool = new pg.Pool({ ...address, database: 'shop', ssl: false, max: 1 })
+  t.after(() => pool.end())
+  await run(async () => {
+    for (const table of ['lists', 'members']) {
+      const result = await traceClient({ db: 'postgresql', operation: 'SELECT' }, () =>
+        pool.query(`SELECT id FROM ${table} WHERE name = 'private-value'`))
+      assert.equal(result.rowCount, 0)
+    }
+  })
+  check(0, 0)
+  assert.deepEqual(spans.map(s => attributes(s)['db.query.template']),
+    ['SELECT id FROM lists WHERE name = ?', 'SELECT id FROM members WHERE name = ?'])
+  for (const span of spans) {
+    const attrs = attributes(span)
+    assert.equal(Object.keys(attrs).length, span.attributes.length)
+    assert.equal(attrs['server.address'], address.host)
+    assert.equal(attrs['db.namespace'], 'shop')
+    assert.equal(attrs['db.response.returned_rows'], '0')
+  }
+})
 
 test('a failed connect is a failed database call of the request, a successful one is not a span', async t => {
   const refuse = await listen(t, socket => socket.destroy())

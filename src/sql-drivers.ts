@@ -2,7 +2,7 @@ import { errorMonitor, EventEmitter } from 'node:events'
 import { startDatabase, patch } from './database.js'
 import { active, sensor } from './span.js'
 
-type Finish = (failed: boolean) => void
+type Finish = (failed: boolean, result?: unknown, fields?: unknown) => void
 type Callback = (...args: unknown[]) => unknown
 type Driver = Partial<Record<'Client' | 'Connection' | 'Pool' | 'PromisePool', { prototype: object }>>
 interface Peer {
@@ -27,7 +27,7 @@ function bind(callback: Callback, finish?: Finish) {
   const context = sensor()?.context
   const parent = context?.getStore()
   return function (this: unknown, ...args: unknown[]) {
-    finish?.(!!args[0])
+    finish?.(!!args[0], args[1], args[2])
     if (!context || context.getStore() === parent) return callback.apply(this, args)
     const run = () => callback.apply(this, args)
     return parent ? context.run(parent, run) : context.exit(run)
@@ -51,14 +51,14 @@ function watch(command: EventEmitter, finish: Finish, connection?: EventEmitter)
   // errorMonitor observes failures without swallowing unhandled 'error' events.
   // mysql2 sends fatal transport errors to the connection, not the stream.
   const pending = connection && streams(connection)
-  function done(failed: boolean) {
+  function done(failed: boolean, result?: unknown) {
     command.off('end', end)
     command.off(errorMonitor, error)
     pending?.delete(error)
-    finish(failed)
+    finish(failed, result)
   }
   const error = () => done(true)
-  const end = () => done(false)
+  const end = (result?: unknown) => done(false, result)
   command.once(errorMonitor, error)
   command.once('end', end)
   pending?.add(error)
@@ -123,7 +123,7 @@ function instrumentConnection(proto: object | undefined, pg: boolean) {
         if (result instanceof EventEmitter) watch(result, finish, pg ? undefined : this)
         else if (pg && result && typeof result === 'object' && 'then' in result && typeof result.then === 'function') {
           return result.then((value: unknown) => {
-            finish(false)
+            finish(false, value)
             return value
           }, (error: unknown) => {
             finish(true)
