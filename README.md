@@ -24,6 +24,13 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
 ## Upgrading
 
+### From 0.10.0
+
+Ember now also knows **a role, a company or a relative that is in a table of its own**. No code changes are needed: what your code looks up there by the person's ID is enough. See [Who may do what](#who-may-do-what).
+
+- **What is new in what leaves your process:** a keyed hash of each number above 0 and each key together with the person's ID, and what a lookup by that ID asked for that found nothing. No value leaves.
+- **What it needs:** a platform with runtime 0.11.0 or later, so upgrade the SDK after the platform. An older platform refuses what this version sends.
+
 ### From 0.9.0
 
 The SDK now also reads **which records your database gives and changes for whoever is signed in**, so Ember can find a request in which somebody gets a record that isn't theirs. See [Who may do what](#who-may-do-what) for what it reads and what leaves your process.
@@ -166,7 +173,7 @@ EMBER_REDACT="fingerprint, span.user_agent.original, span.ember.fingerprint.*"
 
 ## Who may do what
 
-Ember finds requests in which somebody reads or changes a record that is not theirs to touch. For that the SDK compares two things below your own checks: which records the database gave or changed in a request, and who asked. On by default.
+Ember finds requests in which somebody reads or changes a record that is not theirs to touch. For that the SDK compares two things below your own checks: which records your code looked for, got or changed in a request, and who asked. On by default.
 
 ```js
 import { claim, recordStatement, setPerson } from '@cloudproud/ember.nodejs'
@@ -185,20 +192,22 @@ app.use(async (req, res, next) => {
 })
 ```
 
+**A role, a company or a relative in a table of its own** needs no setup. What your code looks up there by the person's ID, Ember learns as something of that person, and it counts in their later requests too. That needs an ID that your database uses as well.
+
 The last call wins, and `setPerson(null)` forgets. The SDK takes the plain values an object holds itself: text, numbers and booleans. It never runs a getter or a method. Of a Sequelize model it takes `dataValues`, of a Mongoose document `_doc`. The ID is the first of `id`, `_id`, `sub`, `userId`, `user_id` and `uid` that is a number or text. An `ObjectId` is neither, so pass `setPerson({ id: String(user._id), role: user.role })`. Without an ID nothing is sent.
 
 **What the SDK reads:** the SQL text, the values you bind, how many rows a statement gave or changed, and the first 12 rows, as `pg` and `mysql2` hand them to your code. ORMs on top of these, such as Drizzle, Sequelize and Prisma with a driver adapter, need nothing more. It never runs a query, fetches a row or reads a stream of its own. Only `SELECT`, `INSERT`, `REPLACE`, `UPDATE`, `DELETE` and `WITH` count. At most 64 statements and 64 KiB count per request; of the statements at most 48 are reads, so that later changes still fit. Longer texts, dates, amounts in decimals, binary data and JSON are only noted as being there.
 
 **What stays in your process:** every value of a record and every value you bind. They go to the SDK's worker thread, where Ember's core makes names, forms and hashes of them and throws them away. The encrypted evidence does not have them either. Nothing is kept after the response is finished.
 
-**What leaves your process:** names of tables and columns, how many records, the form of a value (such as a number, a word or a UUID), which columns match which columns of the person, and keyed hashes of record IDs, of short words such as `draft`, of numbers from -9 to 9 and of the person's own columns. The names of your claims are readable. One value goes further, **the ID of the person**: it is the user of the request in Ember, which reads a keyed hash of it, and it is in the encrypted evidence. Set an [identity key](#redact-values) and both hold only your HMAC of it. The hashes of columns are then made of your HMAC of the value too.
+**What leaves your process:** names of tables and columns, how many records, what a lookup by the person's ID asked for that found nothing, the form of a value (such as a number, a word or a UUID), which columns match which columns of the person, and keyed hashes of record IDs, of short words such as `draft`, of numbers from -9 to 9 and of the person's own columns, which are the same for everybody. Every number above 0 and every key also gives a keyed hash together with the person's ID. By it Ember sees that this person meets the same thing again, such as the company they work for; for another person that thing has another hash. The names of your claims are readable. One value goes further, **the ID of the person**: it is the user of the request in Ember, which reads a keyed hash of it, and it is in the encrypted evidence. Set an [identity key](#redact-values) and both hold only your HMAC of it. The hashes of columns are then made of your HMAC of the value too.
 
 | `register` option | Environment | |
 |---|---|---|
 | `access` | `EMBER_ACCESS` | `false`, or any value but empty, `1` and `true`, switches all of this off, the ID of the person included. |
 | `frameworkTables` | `EMBER_FRAMEWORK_TABLES` | Tables your framework keeps for itself, separated by commas, or an array of them. Statements about them are left out. `session` and `sessions` by default; your list replaces these. Names must match exactly, without regard to case. |
 
-An option beats its variable. To leave out a column, add `access.TABLE.COLUMN` to your [redaction rules](#redact-values), or `access.who.COLUMN` for a column of the person. Of a record Ember then only sees whether there is a value, and the person's column is left out. The person's own record needs its own rule: `access.users.email` doesn't reach it. A column of a joined table is shown as `TABLE_COLUMN`, but a rule names it by its own table. Columns with a secret name, such as `password` or `api_key`, are left out without a rule.
+An option beats its variable. To leave out a column, add `access.TABLE.COLUMN` to your [redaction rules](#redact-values), or `access.who.COLUMN` for a column of the person. Of a record Ember then only sees whether there is a value, of a lookup only that it asked for one, and the person's column is left out. The person's own record needs its own rule: `access.users.email` doesn't reach it. A column of a joined table is shown as `TABLE_COLUMN`, but a rule names it by its own table. Columns with a secret name, such as `password` or `api_key`, are left out without a rule.
 
 ```sh
 EMBER_REDACT="access.patients.diagnosis, access.who.email"
