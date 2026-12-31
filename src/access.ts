@@ -163,9 +163,9 @@ export class Access {
       const cells: Plain[] = []
       let size = Buffer.byteLength(text) + namesSize(names ?? []) + namesSize(columns) + 32
       for (const value of bound) size += cellSize(value)
-      // Of two columns with one name nothing says whose they are, or an object has only one. And a driver can name them otherwise.
-      const known = columns.length && new Set(columns).size === columns.length
-        && (Array.isArray(rows[0]) || rows.length && columns.every(name => Object.hasOwn(rows[0] as object, name)))
+      // An array has every column in its order. An object has only the last of two with one name, and a driver can name them otherwise.
+      const known = columns.length && rows.length && (Array.isArray(rows[0])
+        || new Set(columns).size === columns.length && columns.every(name => Object.hasOwn(rows[0] as object, name)))
       if (known) {
         for (const row of rows.slice(0, maxRows) as Record<string | number, unknown>[]) {
           const array = Array.isArray(row)

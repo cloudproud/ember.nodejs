@@ -20,6 +20,8 @@ before(async () => {
   const client = new pg.Client(urls.postgres)
   await client.connect()
   await client.query(`create table users (id bigint, role text, practice_id uuid, email text, password text, api_key text, "otpCode" text);
+    create table posts (id int, user_id bigint);
+    insert into posts values (3, ${doctor});
     create table letters (id int, patient_id bigint, doctor_id bigint, practice_id uuid, state text, note text, api_key text);
     insert into users values (${doctor}, 'doctor', '${key}', 'private-value@example.com', 'hunter2', 'hunter2'), (${assistant}, 'assistant', '${key}', 'private-value', 'hunter2', 'hunter2');
     insert into letters values (1, ${patient}, ${doctor}, '${key}', 'draft', 'private-value', 'hunter2'), (2, ${patient}, 730155901, '${key}', 'signed', 'private-value', null)`)
@@ -118,6 +120,13 @@ test('Fastify: request.user, and two requests at once', { timeout: 60000 }, asyn
   assert.notEqual(slow[0].principalHash, slow[1].principalHash)
   for (const { access } of slow) assert.deepEqual(access.touched.map(touched => touched.count), ['1', '1'])
   assert.notDeepEqual(slow[0].access.touched[1].records, slow[1].access.touched[1].records)
+})
+
+test('a join of Drizzle: each column by its own table, also two with one name', { timeout: 60000 }, async t => {
+  const [seen] = await serve(t, {}, async ask => assert.deepEqual(await ask('/posts', { user: doctor }), [{ post: 3, author: Number(doctor), by: Number(doctor) }]))
+  const joined = seen.access.touched.find(({ kind }) => kind === 'posts')
+  assert.deepEqual([joined.columns, joined.count, seen.access.partial], [['id', 'users_id', 'user_id'], '1', false])
+  assert.deepEqual(record(seen, joined), { id: 'NUMBER', users_id: 'NUMBER id', user_id: 'NUMBER id' })
 })
 
 test('a column of the person that has the name a statement gave to a secret one is left out', { timeout: 60000 }, async t => {

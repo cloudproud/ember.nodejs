@@ -18,6 +18,8 @@ instrumentSql('mysql2', mysql)
 instrumentSql('mysql2/promise', mysqlPromise)
 
 const cell = value => 'text' in value ? value.text : 'number' in value ? value.number : 'truth' in value ? value.truth : null
+// Every column in its order, also two with one name.
+const cells = ({ columns, cells }) => cells.map((value, i) => [columns[i % columns.length], cell(value)])
 const table = ({ columns, cells } = { columns: [], cells: [] }) => {
   const rows = []
   for (let i = 0; i < cells.length; i += columns.length) rows.push(Object.fromEntries(columns.map((name, j) => [name, cell(cells[i + j])])))
@@ -36,6 +38,7 @@ async function collect(work, { tables = accessTables({}), requests = [], ...rest
   assert.ok(Buffer.byteLength(JSON.stringify(found) ?? '') < 1 << 18)
   return found && {
     principal: found.principal, who: table(found.access.who)[0], claims: found.access.claims, partial: found.access.partial,
+    cells: found.access.statements.map(({ rows }) => rows ? cells(rows) : []),
     statements: found.access.statements.map(({ text, mysql, bound, names, count, rows }) => ({
       text, mysql, count, rows: table(rows), bound: names.length ? Object.fromEntries(names.map((name, i) => [name, cell(bound[i])])) : bound.map(cell),
     })),
@@ -49,7 +52,7 @@ test('a person is who the service says, else the user on the request; no getter 
     id: 7, role: 'doctor', admin: false, boss: null, email: 'x'.repeat(65), tags: ['a'], born: new Date(), name: '', big: 12345678901234567890n, rate: 1.5,
   }, 'secret', trap)
   assert.deepEqual(await collect(none, { person: row }), {
-    principal: '7', who: { id: 7, role: 'doctor', admin: false, boss: null, name: '', big: '12345678901234567890' }, claims: [], partial: false, statements: [],
+    principal: '7', who: { id: 7, role: 'doctor', admin: false, boss: null, name: '', big: '12345678901234567890' }, claims: [], partial: false, cells: [], statements: [],
   })
   const id = async (person, ...requests) => (await collect(none, { person, requests }))?.principal
   assert.equal(await id({ _id: 'a1', sub: 'x' }), 'a1')
@@ -182,10 +185,10 @@ test('pg: rows as objects and arrays, however a query is given', async t => {
   })
   assert.deepEqual(got.statements[0].bound, [1, 'draft', '…', '…', '…'])
   assert.deepEqual(got.statements[0].rows, [{ id: 1, patient_id: '7', state: 'draft', body: '…', made: '…', scan: '…', meta: '…', price: '1.50', open: true }])
-  // Of two columns with one name nothing says whose they are.
-  for (const rowMode of [undefined, 'array']) {
-    const twice = await collect(() => pool.query({ text: 'select a.id, b.id from letters a join letters b using (id)', rowMode }))
-    assert.deepEqual([twice.statements[0].rows, twice.statements[0].count, twice.partial], [[], 3, true])
+  // Of two columns with one name an object has only the last, an array has both.
+  for (const [rowMode, cells] of [[undefined, []], ['array', [['id', 1], ['id', 2]]]]) {
+    const { statements: [{ count }], cells: [seen], partial } = await collect(() => pool.query({ text: 'select a.id, b.id from letters a join letters b on b.id = a.id + 1 where a.id = 1', rowMode }))
+    assert.deepEqual([seen, count, partial], [cells, 1, !rowMode])
   }
 })
 
@@ -263,12 +266,12 @@ test('mysql2: rows as objects and arrays, prepared or not, by callback or promis
     assert.deepEqual(got.statements, [{ text: sql, mysql: true, count: 3, rows: letters, bound: [9] }], name)
     assert.equal(got.partial, false, name)
   }
-  // Of two columns with one name nothing says whose they are.
+  // Of two columns with one name an object has only the last, an array has both.
   const twice = 'select a.id, b.id from letters a join (select 2 as id) b on a.id < b.id'
   for (const method of ['query', 'execute']) {
     for (const rowsAsArray of [false, true]) {
-      const { statements: [{ count, rows }], partial } = await collect(() => connection[method]({ sql: twice, rowsAsArray }))
-      assert.deepEqual([count, rows, partial], [1, [], true], `${method} ${rowsAsArray}`)
+      const { statements: [{ count }], cells: [cells], partial } = await collect(() => connection[method]({ sql: twice, rowsAsArray }))
+      assert.deepEqual([count, cells, partial], [1, rowsAsArray ? [['id', 1], ['id', 2]] : [], !rowsAsArray], `${method} ${rowsAsArray}`)
     }
   }
   // Names that are no columns.

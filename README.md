@@ -216,7 +216,7 @@ recordStatement('SELECT * FROM orders WHERE id = ?', { values: [id], rows })
 Not observed are:
 
 - MongoDB and Redis, Prisma's own engine without a driver adapter, `pg.native`, and drivers you don't report yourself;
-- the rows of streams and cursors, rows with two columns of the same name, as a join with `SELECT *` gives, and `nestTables` of `mysql2`. The statement itself counts;
+- the rows of streams and cursors, `nestTables` of `mysql2`, and rows as objects with two columns of the same name, as a join with `SELECT *` gives: an object holds only the last of them. Rows as arrays hold both, so joins of Drizzle and of Prisma's driver adapters are read. The statement itself counts;
 - what a `UNION` gives beyond how many rows, and what comes from an expression or a query among the tables;
 - which records a statement that starts with `WITH` gives. It is read only to find secret and redacted columns under another name;
 - procedures, triggers and what your service reads from a cache;

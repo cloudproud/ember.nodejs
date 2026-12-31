@@ -1,3 +1,6 @@
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { bigint, integer, pgTable } from 'drizzle-orm/pg-core'
 import express from 'express'
 import fastify from 'fastify'
 import mysql from 'mysql2/promise'
@@ -8,6 +11,9 @@ const [, , postgres, mariadb] = process.argv
 const pool = new pg.Pool({ connectionString: postgres, max: 4 })
 const maria = mysql.createPool({ uri: mariadb, connectionLimit: 2 })
 const letter = async id => (await pool.query('select * from letters where id = $1', [id])).rows[0]
+
+const posts = pgTable('posts', { id: integer(), userId: bigint('user_id', { mode: 'number' }) })
+const users = pgTable('users', { id: bigint({ mode: 'number' }) })
 
 const app = express()
 // As Passport and a NestJS guard do.
@@ -31,6 +37,9 @@ app.post('/letters/:id/sign', async (req, res) => {
 app.get('/arrays', async (_req, res) => {
   const [rows] = await maria.query({ sql: 'select id, state from memos where id in (?)', values: [[1, 2]], rowsAsArray: true })
   res.json(rows)
+})
+app.get('/posts', async (_req, res) => {
+  res.json(await drizzle(pool).select({ post: posts.id, author: users.id, by: posts.userId }).from(posts).innerJoin(users, eq(posts.userId, users.id)))
 })
 app.get('/slow/:id', async (req, res) => {
   const { rows } = await pool.query('select id, patient_id, pg_sleep(0.05)::text as slept from letters where id = $1', [req.params.id])
