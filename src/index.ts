@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { accessTables } from './access.js'
 import { observeModules } from './drivers.js'
 import { clientReader, type ReadClient } from './client-address.js'
 import { fingerprintReader, type ReadFingerprint } from './fingerprint.js'
@@ -11,6 +12,7 @@ import { manualDatabase } from './database.js'
 import { active, install, sensor, Span } from './span.js'
 
 export type { Options }
+export { claim, recordStatement, setPerson } from './access.js'
 
 /** Start once per process or worker. Enrollment runs in the background. */
 export function register(options: Options = {}) {
@@ -30,6 +32,7 @@ export function register(options: Options = {}) {
   install({ queue, context })
   observeHttp(queue, context, {
     events: eventsEnabled(options.http), paths: pathsEnabled(options.unmatchedPaths), client, fingerprint,
+    tables: accessTables(options),
   })
   observeModules(createRequire(resolve(process.argv[1] || 'package.json')))
   process.once('beforeExit', flush)

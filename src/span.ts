@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { AsyncLocalStorage } from 'node:async_hooks'
+import type { Access } from './access.js'
 import type { Queue } from './processor.js'
 
 // Share the preload's context across package copies in this isolate.
@@ -85,6 +86,8 @@ export class Span {
   readonly startTimeUnixNano = now()
   endTimeUnixNano?: string
   status = { code: 0 }
+  /** What a request collects of its statements until it is finished. Never part of the span that is sent. */
+  accessor access: Access | undefined
   readonly #root: Span
 
   constructor(readonly name: string, readonly kind: 1 | 2 | 3 | 4 | 5, parent?: Parent) {

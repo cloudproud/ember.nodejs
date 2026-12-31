@@ -10,7 +10,8 @@ export const pathsEnabled = (option?: boolean) => enabled(option, process.env.EM
 
 /**
  * One request beside its span: names and types of what the client sent, the address it came from and what its software
- * shows of itself, and the path when no route matched, but no other value, cookie or user.
+ * shows of itself, and the path when no route matched, but no other value or cookie. With somebody signed in also their
+ * id, and what the database gave and changed for them, of which the core only leaves names, forms and keyed hashes.
  */
 export interface HttpEvent {
   id: string
@@ -26,6 +27,8 @@ export interface HttpEvent {
   clientAddress?: string
   fingerprint: { key: string; value: string }[]
   parts: Part[]
+  principal?: string
+  access?: object
 }
 
 /** Count body bytes as they reach Node, after the service's own compression. Install before the service runs. */

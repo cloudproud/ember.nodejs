@@ -25,6 +25,7 @@ const schema = protobuf.parse(`syntax = "proto3";
   message Attribute { string key = 1; string value = 2; string hash = 3; }
 `).root
 const Event = protobuf.Root.fromJSON(wire).lookupType('ember.v1.Event')
+const Sealed = protobuf.Root.fromJSON(wire).lookupType('ember.v1.SealedBatch')
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 })
 const pem = publicKey.export({ type: 'spki', format: 'pem' })
 
@@ -78,6 +79,8 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
   const callers = []
   const traits = []
   const bodies = []
+  // The whole observation of each event, with enum names.
+  const observations = []
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -120,6 +123,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
       spans.push(item.span)
       opened.push(rawSpan.toString())
     }
+    observations.push(...Sealed.toObject(Sealed.decode(raw), { enums: String, longs: String, arrays: true, defaults: true }).events.map(item => item.observation))
     for (const item of batch.events) {
       const rawEvent = evidence(batch, dataKey, item)
       assert.ok(!rawEvent.includes('private-value'))
@@ -141,5 +145,5 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, firstS
   const checksum = Buffer.alloc(4)
   checksum.writeUInt32BE(crc32(bytes))
   const key = `emberkey1_${Buffer.concat([bytes, checksum]).toString('base64url')}`
-  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, callers, traits, bodies, opened, openedEvents, registrations, attempts }
+  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, callers, traits, bodies, observations, opened, openedEvents, registrations, attempts }
 }

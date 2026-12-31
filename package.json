@@ -34,6 +34,7 @@
     "mongodb": "^7.10.1",
     "mysql2": "^3.27.0",
     "pg": "^8.23.1",
+    "pg-query-stream": "^4.17.1",
     "protobufjs": "^8.8.1",
     "typescript": "~5.9.3"
   }

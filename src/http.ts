@@ -2,7 +2,8 @@ import type { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
 import type { EventEmitter } from 'node:events'
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { Access, attempt } from './access.js'
 import { expressRoute } from './express.js'
 import type { ReadClient } from './client-address.js'
 import type { ReadFingerprint } from './fingerprint.js'
@@ -21,6 +22,8 @@ interface Capture {
   paths?: boolean
   client?: ReadClient
   fingerprint?: ReadFingerprint
+  /** The tables a framework keeps for itself. Without it nothing is noted of who got which records. */
+  tables?: ReadonlySet<string>
 }
 interface ClientEvent {
   request: ClientRequest | { origin: string | URL; method: string }
@@ -57,12 +60,12 @@ function peer(span: Span, request: ClientRequest) {
 // The Next.js SDK in the same process captures the same requests, with Next.js' own routes.
 const nextjs = Symbol.for('@cloudproud/ember.nextjs.sensor')
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { events, paths = true, client, fingerprint }: Capture = {}) {
-  const routes = new WeakMap<IncomingMessage, string>()
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { events, paths = true, client, fingerprint, tables }: Capture = {}) {
+  const routes = new WeakMap<IncomingMessage, { template: string; request: FastifyRequest }>()
   listen<{ fastify: FastifyInstance }>('fastify.initialization', ({ fastify }) => {
     fastify.addHook('onRequest', (request, _reply, done) => {
       const template = routePattern(request.routeOptions?.url)
-      if (template) routes.set(request.raw, template)
+      if (template) routes.set(request.raw, { template, request })
       done()
     })
   })
@@ -81,6 +84,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { ev
     // Express rewrites url while it routes.
     const url = request.url ?? ''
     const size = events ? countBody(response) : undefined
+    if (size && tables) root.access = new Access(tables)
     function complete() {
       if (root.endTimeUnixNano) return
       // Without a hooked Router, Express still exposes the template relative to its
@@ -88,11 +92,14 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { ev
       // originalUrl or url.
       try {
         const route = request.route
-        root.route(expressRoute(request) ?? (Array.isArray(route?.stack) ? routePattern(route.path) : routes.get(request)))
+        root.route(expressRoute(request) ?? (Array.isArray(route?.stack) ? routePattern(route.path) : routes.get(request)?.template))
       } catch { /* a framework may expose route through an accessor */ }
       root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
       const event = size && httpEvent(root, request, response, size(), url, paths)
-      if (event) queue.enqueue(event)
+      const { access } = root
+      root.access = undefined
+      const noted = attempt(() => access?.finish(request, routes.get(request)?.request))
+      if (event) queue.enqueue(event.unmatched ? event : { ...event, ...noted })
     }
     response.once('finish', complete)
     response.once('close', complete)
