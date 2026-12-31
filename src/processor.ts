@@ -12,6 +12,10 @@ export interface Options extends ClientOptions {
   http?: boolean
   /** Name a request that no route matched by its path in its HTTP event. Defaults to `EMBER_UNMATCHED_PATHS`, else `true`. */
   unmatchedPaths?: boolean
+  /** Note who is signed in and which records the database gave and changed for them. Of the records only names, forms and keyed hashes leave this process. Defaults to `EMBER_ACCESS`, else `true`. */
+  access?: boolean
+  /** Tables your framework keeps for itself, whose statements are left out. Defaults to `EMBER_FRAMEWORK_TABLES`, else `session` and `sessions`. */
+  frameworkTables?: string | string[]
   /** Rules for values to remove before anything is hashed or sealed, such as `span.db.namespace`. Defaults to `EMBER_REDACT`. */
   redact?: string | string[]
   /** Secret HMAC key of 32-1024 bytes that replaces user ids and client addresses. Defaults to `EMBER_IDENTITY_KEY` or the file `EMBER_IDENTITY_KEY_FILE`. */
