@@ -43,6 +43,12 @@ export function own(record: unknown, name: PropertyKey): unknown {
   return typeof record === 'object' && record !== null ? Object.getOwnPropertyDescriptor(record, name)?.value : undefined
 }
 
+/** The same for a value to send: of one behind a getter only that it is there, for nothing says that it is empty. */
+function held(record: object, name: string): unknown {
+  const property = Object.getOwnPropertyDescriptor(record, name)
+  return property && 'value' in property ? property.value : something
+}
+
 export function shortText(value: string) {
   return value.length <= maxText && Buffer.byteLength(value) <= maxText && value.isWellFormed() ? value : something
 }
@@ -70,7 +76,7 @@ function cellOf(value: Plain): Cell {
 
 const namesSize = (names: string[]) => names.reduce((size, name) => size + Buffer.byteLength(name) + 4, 0)
 
-/** The columns of whoever is signed in that say something, and their id. Undefined without an id. */
+/** The columns of whoever is signed in that say something, or that they are empty, and their id. Undefined without an id. */
 function personOf(record: unknown): { id: string; row: Rows } | undefined {
   // A model keeps its columns in an object of its own: Sequelize in dataValues, Mongoose in _doc.
   const row = [own(record, 'dataValues'), own(record, '_doc')].find(inner => typeof inner === 'object' && inner) ?? record
@@ -80,8 +86,8 @@ function personOf(record: unknown): { id: string; row: Rows } | undefined {
   const columns: string[] = []
   const cells: Cell[] = []
   for (const name of Object.keys(row as object)) {
-    const value = plain(own(row, name))
-    if (value === null || value === '' || value === something || Buffer.byteLength(name) > maxName) continue
+    const value = plain(held(row as object, name))
+    if (value === something || Buffer.byteLength(name) > maxName) continue
     columns.push(name.toWellFormed())
     if (cells.push(cellOf(value)) === maxColumns) break
   }
@@ -90,7 +96,9 @@ function personOf(record: unknown): { id: string; row: Rows } | undefined {
 
 // The first word of a statement, past parentheses and comments. Every alternative starts differently, so it cannot backtrack.
 const firstWord = /^(?:[\s(]|\/\*(?:[^*]|\*(?!\/))*\*\/|(?:--|#)[^\n]*(?:\n|$))*([a-z]+)/i
-const verbs = new Set(['select', 'insert', 'replace', 'update', 'delete'])
+// The core reads no records from WITH, but it does see which secret columns go by another name there.
+const reads = new Set(['select', 'with'])
+const writes = new Set(['insert', 'replace', 'update', 'delete'])
 const firstTable = /\b(?:from|into|update)\s+(?:only\s+)?([^\s,;()]+)/i
 
 /** The statement's first keyword in lower case, undefined when it has none. */
@@ -137,8 +145,8 @@ export class Access {
    */
   statement(sql: string, mysql: boolean, values?: unknown): ((returned: Returned) => void) | undefined {
     const verb = verbOf(sql)
-    if (!verb || !verbs.has(verb) || this.skips(sql)) return
-    const write = verb !== 'select'
+    if (!verb || !reads.has(verb) && !writes.has(verb) || this.skips(sql)) return
+    const write = writes.has(verb)
     const full = (size: number) => this.statements.length >= maxStatements || !write && this.reads >= maxReads
       || this.size + size > (write ? maxBytes : maxReadBytes)
     if (full(sql.length)) {
@@ -149,7 +157,7 @@ export class Access {
     const names = typeof values === 'object' && values && !Array.isArray(values) ? Object.keys(values) : undefined
     const given = names ?? (Array.isArray(values) ? values : [])
     if (given.length > maxBound) this.partial = true
-    const bound: Plain[] = given.slice(0, maxBound).map((value: unknown) => plain(names ? own(values, value as string) : value))
+    const bound: Plain[] = given.slice(0, maxBound).map((value: unknown) => plain(names ? held(values as object, value as string) : value))
     return ({ count, columns = [], rows = [] }) => {
       if (!this.open) return
       const cells: Plain[] = []
@@ -243,7 +251,7 @@ export function recordStatement(sql: string, { values, rows = [], count = rows.l
   attempt(() => {
     const columns = Object.keys(rows[0] ?? {})
     active()?.root.access?.statement(sql, Boolean(mysql), values)?.({
-      count: Number(count), columns, rows: rows.slice(0, maxRows).map(row => columns.map(name => own(row, name))),
+      count: Number(count), columns, rows: rows.slice(0, maxRows).map(row => columns.map(name => held(row, name))),
     })
   })
 }

@@ -49,7 +49,7 @@ test('a person is who the service says, else the user on the request; no getter 
     id: 7, role: 'doctor', admin: false, boss: null, email: 'x'.repeat(65), tags: ['a'], born: new Date(), name: '', big: 12345678901234567890n, rate: 1.5,
   }, 'secret', trap)
   assert.deepEqual(await collect(none, { person: row }), {
-    principal: '7', who: { id: 7, role: 'doctor', admin: false, big: '12345678901234567890' }, claims: [], partial: false, statements: [],
+    principal: '7', who: { id: 7, role: 'doctor', admin: false, boss: null, name: '', big: '12345678901234567890' }, claims: [], partial: false, statements: [],
   })
   const id = async (person, ...requests) => (await collect(none, { person, requests }))?.principal
   assert.equal(await id({ _id: 'a1', sub: 'x' }), 'a1')
@@ -84,7 +84,7 @@ test('values, statements by hand and claims', async () => {
     { text: 'select * from letters where id = :id and x = :x', mysql: true, count: 2, rows: [kept, kept], bound: { id: 12, x: '…' } },
     { text: 'delete from letters where id = ?', mysql: false, count: 3, rows: [], bound: ['a', null, '9'] },
   ])
-  assert.deepEqual(got.statements[2].rows, [{ id: 1, made: null }])
+  assert.deepEqual(got.statements[2].rows, [{ id: 1, made: '…' }])
   assert.deepEqual([got.statements[3].rows.length, got.statements[3].count], [12, 40])
   assert.deepEqual(got.claims, [{ name: 'sign', allowed: false, kind: 'letters' }, { name: 'view', allowed: true, kind: '' }])
   // Outside a request, and with arguments that are no such thing.
@@ -99,7 +99,7 @@ test('only statements about records count, not those about tables of the framewo
     'select * from sessions where id = ?': false, 'SELECT * FROM "session" WHERE id = ?': false, 'update `app`.`Sessions` set x = 1': false,
     'insert into public.sessions(k) values (1)': false, 'select * from user_sessions': true, 'select * from "sessions old"': true,
     'select * from letters join sessions on 1 = 1': true, '/* a */ -- b\n (select 1)': true, 'replace into letters values (1)': true,
-    begin: false, 'set names utf8': false, 'with a as (select 1) select * from a': false, '/* select': false, '': false,
+    begin: false, 'set names utf8': false, 'with a as (select 1) select * from a': true, 'with a as (select * from sessions) select * from a': false, '/* select': false, '': false,
   })) assert.equal((await collect(() => recordStatement(sql))).statements.length, kept ? 1 : 0, sql)
   const cache = accessTables({ frameworkTables: [' Cache', ''] })
   assert.deepEqual((await collect(() => { recordStatement('select * from cache'); recordStatement('select * from sessions') }, { tables: cache })).statements.length, 1)
@@ -111,6 +111,7 @@ test('what does not fit is left out and said to be, and changes keep their room'
   assert.deepEqual([full.statements.length, full.partial], [48, false])
   const late = await collect(() => { many(60, 'select 1')(); recordStatement('delete from letters') })
   assert.deepEqual([late.statements.length, late.partial, late.statements.at(-1).text], [49, true, 'delete from letters'])
+  assert.equal((await collect(many(60, 'with a as (select 1) select * from a'))).statements.length, 48)
   assert.equal((await collect(many(70, 'delete from letters'))).statements.length, 64)
   const row = Object.fromEntries([...'abcdefghijklmnopqrstuvwxyz'].map(name => [name, '5'.repeat(60)]))
   const wide = await collect(() => { many(40, 'select 1', { rows: Array(12).fill(row) })(); recordStatement('delete from letters') })
@@ -262,7 +263,15 @@ test('mysql2: rows as objects and arrays, prepared or not, by callback or promis
     assert.deepEqual(got.statements, [{ text: sql, mysql: true, count: 3, rows: letters, bound: [9] }], name)
     assert.equal(got.partial, false, name)
   }
-  // Names that are no columns, and an own name for two of them.
+  // Of two columns with one name nothing says whose they are.
+  const twice = 'select a.id, b.id from letters a join (select 2 as id) b on a.id < b.id'
+  for (const method of ['query', 'execute']) {
+    for (const rowsAsArray of [false, true]) {
+      const { statements: [{ count, rows }], partial } = await collect(() => connection[method]({ sql: twice, rowsAsArray }))
+      assert.deepEqual([count, rows, partial], [1, [], true], `${method} ${rowsAsArray}`)
+    }
+  }
+  // Names that are no columns.
   const nested = await collect(() => connection.query({ sql: all, nestTables: true }))
   assert.deepEqual([nested.statements[0].rows, nested.statements[0].count, nested.partial], [[], 3, true])
   const streamed = await collect(async () => { for await (const _ of raw.query(all).stream()); })

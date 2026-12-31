@@ -6,6 +6,7 @@ import mysql from 'mysql2/promise'
 import pg from 'pg'
 import { databases } from './databases.mjs'
 import { edge } from './edge.mjs'
+import { checkEvents } from './standard.mjs'
 
 // Nothing of these may leave the process.
 const key = '018e8a56-45dd-78e1-b18b-c3d41584c76c'
@@ -18,7 +19,7 @@ before(async () => {
   urls = await databases({ after: work => cleanup.push(work) })
   const client = new pg.Client(urls.postgres)
   await client.connect()
-  await client.query(`create table users (id bigint, role text, practice_id uuid, email text, password text, api_key text);
+  await client.query(`create table users (id bigint, role text, practice_id uuid, email text, password text, api_key text, "otpCode" text);
     create table letters (id int, patient_id bigint, doctor_id bigint, practice_id uuid, state text, note text, api_key text);
     insert into users values (${doctor}, 'doctor', '${key}', 'private-value@example.com', 'hunter2', 'hunter2'), (${assistant}, 'assistant', '${key}', 'private-value', 'hunter2', 'hunter2');
     insert into letters values (1, ${patient}, ${doctor}, '${key}', 'draft', 'private-value', 'hunter2'), (2, ${patient}, 730155901, '${key}', 'signed', 'private-value', null)`)
@@ -56,6 +57,7 @@ async function serve(t, env, calls) {
   }
   // The sealed event has nothing of it at all.
   for (const event of platform.events) assert.equal(event.access, undefined)
+  if (platform.events.length) checkEvents(t, platform.events)
   return platform.observations.map(({ operation, access, principalHash }) => ({ route: operation.map(o => o.value).join(' '), access, principalHash }))
 }
 
@@ -64,8 +66,8 @@ function record({ access }, touched, i = 0) {
   const names = access.who.map(trait => trait.name)
   const at = i * touched.columns.length
   return Object.fromEntries(touched.columns.map((name, j) => {
-    const { form, same } = touched.values[touched.cells[at + j] - 1] ?? {}
-    return [`${j < touched.given ? 'given ' : ''}${name}`, [form?.slice(5), ...(same ?? []).map(place => names[place])].join(' ')]
+    const value = touched.cells[at + j] - 1
+    return [`${j < touched.given ? 'given ' : ''}${name}`, [touched.forms[value]?.slice(5), ...names.filter((_, place) => touched.same[value] >> place & 1)].join(' ')]
   }))
 }
 
@@ -116,6 +118,14 @@ test('Fastify: request.user, and two requests at once', { timeout: 60000 }, asyn
   assert.notEqual(slow[0].principalHash, slow[1].principalHash)
   for (const { access } of slow) assert.deepEqual(access.touched.map(touched => touched.count), ['1', '1'])
   assert.notDeepEqual(slow[0].access.touched[1].records, slow[1].access.touched[1].records)
+})
+
+test('a column of the person that has the name a statement gave to a secret one is left out', { timeout: 60000 }, async t => {
+  const seen = await serve(t, {}, async ask => {
+    await ask('/renamed')
+    await ask('/renamed?code=1')
+  })
+  assert.deepEqual(seen.map(({ access }) => access.who.map(trait => trait.name)), [['id', 'role', 'code'], ['id', 'role']])
 })
 
 test('switched off nothing is sent, and rules reach every column', { timeout: 60000 }, async t => {

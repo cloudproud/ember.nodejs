@@ -52,6 +52,11 @@ app.get('/said', async (_req, res) => {
   recordStatement('select * from files where owner_id = ?', { values: [5], rows: [{ id: 1, owner_id: 5, path: 'private-value' }] })
   res.json('ok')
 })
+app.get('/renamed', async (req, res) => {
+  setPerson({ id: 5, role: 'admin', code: 'private-value' })
+  if (req.query.code) await pool.query('with u as (select id, "otpCode" as code from users) select id, code from u')
+  res.json('ok')
+})
 app.get('/forgotten', async (_req, res) => {
   setPerson(null)
   await letter(1)

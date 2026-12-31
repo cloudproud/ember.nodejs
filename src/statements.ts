@@ -42,7 +42,7 @@ function written({ sql, values, writer, named }: Statement, access: Access): Sta
         access.partial = true
         break
       }
-      Reflect.set(copy, key, light(property.value))
+      Reflect.set(copy, key, 'value' in property ? light(property.value) : '…')
     }
     return copy
   }
