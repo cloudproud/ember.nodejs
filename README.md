@@ -24,6 +24,15 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
 ## Upgrading
 
+### From 0.9.0
+
+The SDK now also reads **which records your database gives and changes for whoever is signed in**, so Ember can find a request in which somebody gets a record that isn't theirs. See [Who may do what](#who-may-do-what) for what it reads and what leaves your process.
+
+- **What it needs:** a user on the request, as Passport, NestJS guards and `@fastify/jwt` leave it there, or a call to `setPerson`; HTTP events on; and a platform with runtime 0.10.0 or later, so upgrade the SDK after the platform. An older platform refuses what this version sends.
+- **It starts by itself** when there is such a user. Their ID then also goes along as the user of the request: Ember reads a keyed hash of it, and it is in the encrypted evidence.
+- **To switch it off,** set `EMBER_ACCESS=0` or call `register({ access: false })` before you upgrade.
+- Statements that run through `prepare()` of `mysql2` now have a database span too, as other statements do.
+
 ### From 0.7.0
 
 Each HTTP event now also says **the path of a request that no route matched**, what the client's software shows of itself (its user agent and the order of its header names) and how long the request took. Ember uses these to notice a scan of paths that don't exist and a client that changes its address. The platform has to support them, so upgrade the SDK after the platform. If a mistyped address in your service can hold personal data or a secret, set `EMBER_UNMATCHED_PATHS=0` before you upgrade. See [The client's software](#the-clients-software) for the other opt-out.
@@ -59,11 +68,11 @@ Only the first valid template is used. Use a slash followed by up to 127 letters
 
 - HTTP/1 requests served by Node HTTP or HTTPS: method, route template when available, response status, timing, the [address](#client-addresses) they came from and [the client's software](#the-clients-software). Valid incoming W3C version 00 `traceparent` IDs are preserved. No request or response bodies, query strings, cookies, authorization values, stack traces or exception messages. Response sizes, and names and types of parameters, are sent only with the HTTP events below.
 - `fetch` (Undici) and Node HTTP/HTTPS calls under a request: peer, method, status and timing. Work that starts within five seconds after the response still belongs to its request. Ember does not change outgoing headers.
-- Supported service-installed drivers: `pg` 8, `mysql2` 3, `mongodb` 7 and `ioredis` 5. The SDK hooks driver methods, including pooled connections, and records the database system, recognized operation, outcome, timing and available peer metadata, including unix sockets. A failed `pg` or pooled `mysql2` connection attempt is a failed database span. Bundled or private driver copies may be missed. ORMs are covered only through an instrumented driver. The Ember SQL parser normalizes PostgreSQL and MySQL statements up to 8 KiB locally. No bound parameters, results, MongoDB documents or Redis arguments are collected.
+- Supported service-installed drivers: `pg` 8, `mysql2` 3, `mongodb` 7 and `ioredis` 5. The SDK hooks driver methods, including pooled connections, and records the database system, recognized operation, outcome, timing and available peer metadata, including unix sockets. A failed `pg` or pooled `mysql2` connection attempt is a failed database span. Bundled or private driver copies may be missed. ORMs are covered only through an instrumented driver. The Ember SQL parser normalizes PostgreSQL and MySQL statements up to 8 KiB locally. Bound parameters and results are read only to see [who may do what](#who-may-do-what), and no value of them is sent. MongoDB documents and Redis arguments are not read.
 
 Use static selectors for RPC and queue calls, such as `traceClient({ rpc: 'grpc' }, () => loadOrder(id))` and `traceClient({ queue: 'kafka' }, () => publish(order))`.
 
-For `pg` and `mysql2`, use the automatic spans. In an investigation, look for `db.query.template` and the available database and peer attributes. When the driver supplies a count, `db.response.returned_rows` tells you how many rows a SELECT returned and `db.response.affected_rows` how many rows a write affected. The SDK doesn't send row contents. To remove templates or counts before sealing, set `EMBER_REDACT=span.db.query.template,span.db.response.*`.
+For `pg` and `mysql2`, use the automatic spans. In an investigation, look for `db.query.template` and the available database and peer attributes. When the driver supplies a count, `db.response.returned_rows` tells you how many rows a SELECT returned and `db.response.affected_rows` how many rows a write affected. No contents of a row are sent. To remove templates or counts before sealing, set `EMBER_REDACT=span.db.query.template,span.db.response.*`.
 
 If you already wrap a call in `traceClient`, the first SQL query with the same system and operation adds its details to the wrapper. Other SQL queries get separate spans. For a driver the SDK can't observe, pass the parameterized statement as `sql` and bind values only in your driver call:
 
@@ -86,15 +95,16 @@ The SDK sends one HTTP event per answered request beside its span, so Ember can 
 - the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route the [path](#paths-without-a-route) is sent;
 - the address the request came from, unless you [turn that off](#client-addresses);
 - [what the client's software shows of itself](#the-clients-software);
+- with somebody signed in, on a matched route: their ID and [what the database gave and changed for them](#who-may-do-what);
 - the response status and the number of body bytes the service sent, after its own compression;
 - on a matched route, the names of its path parameters and of the query parameters, each with a type in place of its value: `empty`, `boolean`, `number`, `uuid`, `string`, or `list` for a wildcard;
 - on a matched route, the request body's format (JSON, form, multipart or other) and size as its headers declare them. The body is not read.
 
 Clients choose query names, so a name that does not look like a field name, such as an email address or a long number, is sent as `{other}`. At most 64 query parameters and 8 KiB of the query are described. Path parameters are left out when the template does not line up with the path, as with optional segments.
 
-Events follow Ember's operation standard 1.0 with structural capture: an operation is the method and the route template, or the path when no route matched, and no value of a query, path parameter or body is sent.
+Events follow Ember's operation standard 1.0 with structural capture: an operation is the method and the route template, or the path when no route matched, and no value of a query, path parameter or body is sent. The ID of whoever is signed in is the only value that comes on top of that.
 
-An event never holds a query string, the value of a path or query parameter, a cookie, a request or response body, a request ID or a user. Of the headers it holds the user agent and the names, not the other values. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event. With plain `node:http` or another router, call [`setRoute`](#routes) to get events for matched requests.
+An event never holds a query string, the value of a path or query parameter, a cookie, a request or response body or a request ID. It names a user only as [described below](#who-may-do-what). Of the headers it holds the user agent and the names, not the other values. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event. With plain `node:http` or another router, call [`setRoute`](#routes) to get events for matched requests.
 
 In a Next.js application use only [`@cloudproud/ember.nextjs`](https://github.com/cloudproud/ember.nextjs). Where both are loaded in one process, this SDK leaves incoming requests to it, so each is captured once. If [ember-envoy](https://github.com/cloudproud/ember.envoy) captures the same service, turn HTTP events off in one of the two.
 
@@ -154,6 +164,63 @@ To send none of this, redact it. The first rule is for events, the other two are
 EMBER_REDACT="fingerprint, span.user_agent.original, span.ember.fingerprint.*"
 ```
 
+## Who may do what
+
+Ember finds requests in which somebody reads or changes a record that is not theirs to touch. For that the SDK compares two things below your own checks: which records the database gave or changed in a request, and who asked. On by default.
+
+```js
+import { claim, recordStatement, setPerson } from '@cloudproud/ember.nodejs'
+
+setPerson(row)                               // the signed-in user's row, as your database returned it
+claim('update-order', allowed, 'orders')     // optional: what your own check said, about which table
+```
+
+**Who asked.** Often you don't have to say it. When your code never calls `setPerson`, the SDK looks at `req.user`, where Passport and NestJS guards leave the user, or Fastify's `request.user`, where `@fastify/jwt` does. It looks once, when the answer is finished. Call `setPerson` when your user is somewhere else, or when that object says too little. A token with only a `sub` tells Ember who it is, but not which role or organization they have:
+
+```js
+app.use(async (req, res, next) => {
+  const { rows } = await pool.query('SELECT id, role, organisation_id FROM users WHERE id = $1', [req.auth.sub])
+  setPerson(rows[0])
+  next()
+})
+```
+
+The last call wins, and `setPerson(null)` forgets. The SDK takes the plain values an object holds itself: text, numbers and booleans. It never runs a getter or a method. Of a Sequelize model it takes `dataValues`, of a Mongoose document `_doc`. The ID is the first of `id`, `_id`, `sub`, `userId`, `user_id` and `uid` that is a number or text. An `ObjectId` is neither, so pass `setPerson({ id: String(user._id), role: user.role })`. Without an ID nothing is sent.
+
+**What the SDK reads:** the SQL text, the values you bind, how many rows a statement gave or changed, and the first 12 rows, as `pg` and `mysql2` hand them to your code. ORMs on top of these, such as Drizzle, Sequelize and Prisma with a driver adapter, need nothing more. It never runs a query, fetches a row or reads a stream of its own. Only `SELECT`, `INSERT`, `REPLACE`, `UPDATE` and `DELETE` count. At most 64 statements and 64 KiB count per request; of the statements at most 48 are reads, so that later changes still fit. Longer texts, dates, amounts in decimals, binary data and JSON are only noted as being there.
+
+**What stays in your process:** every value of a record and every value you bind. They go to the SDK's worker thread, where Ember's core makes names, forms and hashes of them and throws them away. The encrypted evidence does not have them either. Nothing is kept after the response is finished.
+
+**What leaves your process:** names of tables and columns, how many records, the form of a value (such as a number, a word or a UUID), which columns match which columns of the person, and keyed hashes of record IDs, of short words such as `draft` and of the person's own columns. The names of your claims are readable. One value goes further, **the ID of the person**: it is the user of the request in Ember, which reads a keyed hash of it, and it is in the encrypted evidence. Set an [identity key](#redact-values) and both hold only your HMAC of it.
+
+| `register` option | Environment | |
+|---|---|---|
+| `access` | `EMBER_ACCESS` | `false`, or any value but empty, `1` and `true`, switches all of this off, the ID of the person included. |
+| `frameworkTables` | `EMBER_FRAMEWORK_TABLES` | Tables your framework keeps for itself, separated by commas, or an array of them. Statements about them are left out. `session` and `sessions` by default; your list replaces these. Names must match exactly, without regard to case. |
+
+An option beats its variable. To leave out a column, add `access.TABLE.COLUMN` to your [redaction rules](#redact-values), or `access.who.COLUMN` for a column of the person. Ember then only sees whether there is a value. Columns with a secret name, such as `password` or `api_key`, are left out without a rule.
+
+```sh
+EMBER_REDACT="access.patients.diagnosis, access.who.email"
+```
+
+**Another database driver.** For a driver the SDK doesn't see, such as `better-sqlite3`, `postgres` or `node:sqlite`, tell it what ran:
+
+```js
+const rows = db.prepare('SELECT * FROM orders WHERE id = ?').all(id)
+recordStatement('SELECT * FROM orders WHERE id = ?', { values: [id], rows })
+```
+
+`values` is an array for `?` and `$1`, or an object for `:name`. `count` is how many rows were returned or changed, by default the number of `rows`. Set `mysql: true` for the dialect of MySQL and MariaDB.
+
+Not observed are:
+
+- MongoDB and Redis, Prisma's own engine without a driver adapter, `pg.native`, and drivers you don't report yourself;
+- the rows of streams and cursors, rows with two columns of the same name, as a join with `SELECT *` gives, and `nestTables` of `mysql2`. The statement itself counts;
+- statements that start with `WITH`, procedures, triggers and what your service reads from a cache;
+- which records `WHERE id = ANY($1)` names, unless the statement returns them;
+- jobs, requests without a known route, and everything when [HTTP events](#http-events) are off.
+
 ## Redact values
 
 The SDK can replace values with `[redacted]` in your process, before anything is hashed or sealed. Attribute names stay.
@@ -169,14 +236,14 @@ An option beats its environment variables. Your code can call `register({ redact
 EMBER_REDACT="span.db.*, !span.db.connection.id, span.server.address"
 ```
 
-- A rule is `span.` and an attribute name, or `fingerprint.` and the key of a pair in an event, without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins.
+- A rule is `span.` and an attribute name, `fingerprint.` and the key of a pair in an event, or `access.` with a [table and column](#who-may-do-what), without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins.
 - The attributes worth a rule are `span.db.query.template`, `span.db.namespace`, `span.db.connection.id`, `span.server.address` and `span.server.port`. Redacted addresses and database names look the same to Ember, so it can no longer tell those peers apart. Routes, paths without a route, methods, job names, database and RPC selectors, statuses and sizes always stay readable, also in HTTP events.
 - Attributes whose names mark them as secret, such as `app.password`, `app.private_key` or `app.token`, are redacted without any rule, and so is everything nested in them. The names contain `pass`, `pwd`, `secret`, `token`, `apikey`, `api_key`, `api-key`, `authorization`, `cookie`, `session`, `credential`, `signature`, `jwt`, `csrf`, `xsrf`, `cvv`, `x-auth` or `x_auth`, or `private`, `access`, `signing` or `encryption` followed by `key`, `_key` or `-key`, or have `otp`, `totp`, `cvc` or `sig` as a word. Keep one with `!span.app.password`.
 - Inside other values, URL passwords, `NAME=VALUE` pairs with such a name and secret fields of JSON are redacted: `postgres://app:[redacted]@db.internal/shop`. A secret in free text or a URL path without its name before it is not found.
 - A generic name such as `value` says nothing about its content, so it stays readable. Name it by its path: `span.app.value`, or `span.app.config.value` and `span.app.items[].value` inside maps and arrays.
 - SQL literals, comments and bound parameters never leave the process, so `PASSWORD '…'` and `IDENTIFIED BY '…'` need no rule. Identifiers and unquoted words stay in the template: remove it with `span.db.query.template` if yours hold secrets.
 - You can share one `EMBER_REDACT` between services with different Ember SDKs. Rules for `header.` or `body.` fields are accepted and match nothing here, because this SDK records none of them. Rules for `path.` or `query.` hide the type of a parameter in HTTP events, never its name.
-- The identity key replaces `enduser.id` and `user.id` with the HMAC-SHA256 of `user:VALUE`, and client addresses such as `client.address` and `network.peer.address` with that of `address:VALUE`. Of these the SDK itself records only `client.address`; the address in an HTTP event is replaced the same way. Ember never receives the key, and a new key makes every identity new.
+- The identity key replaces `enduser.id` and `user.id` with the HMAC-SHA256 of `user:VALUE`, and client addresses such as `client.address` and `network.peer.address` with that of `address:VALUE`. Of these the SDK itself records only `client.address`. In an HTTP event the address and the ID of [whoever is signed in](#who-may-do-what) are replaced the same way. Ember never receives the key, and a new key makes every identity new.
 - With invalid rules, an unusable key or an unreadable key file the SDK sends no spans or events, logs which setting it could not apply and stays inactive until a restart. The service keeps working.
 
 ## Background jobs
@@ -199,7 +266,7 @@ Requests never wait for the platform. The in-memory queue holds at most 4 MiB or
 
 ## Development
 
-Run `npm ci` and `make lint test`. Tests use real Node services, drivers and an isolated local receiver with disposable keys. Keep the package external to service bundlers so Node can load its worker and WASM files.
+Run `npm ci` and `make lint test` with Docker running. Tests use real Node services, drivers, a temporary PostgreSQL and MariaDB, and an isolated local receiver with disposable keys. Keep the package external to service bundlers so Node can load its worker and WASM files.
 
 The producer, SQL parser and driver adapters are based on `cloudproud/ember.nextjs` at `4a3a65c`. The checked-in WASM and protobuf inputs come from the [Ember runtime](https://github.com/cloudproud/ember.runtime/releases) pinned by `runtime.version` and `runtime.sha256`. To update them, run `make runtime-update VERSION=vX.Y.Z` with Cosign installed, then `make core`, and commit the pins and inputs together. `make check-runtime` fails when they differ. Set `RUNTIME_SOURCE` to the absolute path of a local release directory to use its files instead of downloading them.
 
