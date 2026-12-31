@@ -187,18 +187,18 @@ app.use(async (req, res, next) => {
 
 The last call wins, and `setPerson(null)` forgets. The SDK takes the plain values an object holds itself: text, numbers and booleans. It never runs a getter or a method. Of a Sequelize model it takes `dataValues`, of a Mongoose document `_doc`. The ID is the first of `id`, `_id`, `sub`, `userId`, `user_id` and `uid` that is a number or text. An `ObjectId` is neither, so pass `setPerson({ id: String(user._id), role: user.role })`. Without an ID nothing is sent.
 
-**What the SDK reads:** the SQL text, the values you bind, how many rows a statement gave or changed, and the first 12 rows, as `pg` and `mysql2` hand them to your code. ORMs on top of these, such as Drizzle, Sequelize and Prisma with a driver adapter, need nothing more. It never runs a query, fetches a row or reads a stream of its own. Only `SELECT`, `INSERT`, `REPLACE`, `UPDATE` and `DELETE` count. At most 64 statements and 64 KiB count per request; of the statements at most 48 are reads, so that later changes still fit. Longer texts, dates, amounts in decimals, binary data and JSON are only noted as being there.
+**What the SDK reads:** the SQL text, the values you bind, how many rows a statement gave or changed, and the first 12 rows, as `pg` and `mysql2` hand them to your code. ORMs on top of these, such as Drizzle, Sequelize and Prisma with a driver adapter, need nothing more. It never runs a query, fetches a row or reads a stream of its own. Only `SELECT`, `INSERT`, `REPLACE`, `UPDATE`, `DELETE` and `WITH` count. At most 64 statements and 64 KiB count per request; of the statements at most 48 are reads, so that later changes still fit. Longer texts, dates, amounts in decimals, binary data and JSON are only noted as being there.
 
 **What stays in your process:** every value of a record and every value you bind. They go to the SDK's worker thread, where Ember's core makes names, forms and hashes of them and throws them away. The encrypted evidence does not have them either. Nothing is kept after the response is finished.
 
-**What leaves your process:** names of tables and columns, how many records, the form of a value (such as a number, a word or a UUID), which columns match which columns of the person, and keyed hashes of record IDs, of short words such as `draft` and of the person's own columns. The names of your claims are readable. One value goes further, **the ID of the person**: it is the user of the request in Ember, which reads a keyed hash of it, and it is in the encrypted evidence. Set an [identity key](#redact-values) and both hold only your HMAC of it. The hashes of columns, `id` included, are always made with your tenant's key.
+**What leaves your process:** names of tables and columns, how many records, the form of a value (such as a number, a word or a UUID), which columns match which columns of the person, and keyed hashes of record IDs, of short words such as `draft`, of numbers from -9 to 9 and of the person's own columns. The names of your claims are readable. One value goes further, **the ID of the person**: it is the user of the request in Ember, which reads a keyed hash of it, and it is in the encrypted evidence. Set an [identity key](#redact-values) and both hold only your HMAC of it. The hashes of columns are then made of your HMAC of the value too.
 
 | `register` option | Environment | |
 |---|---|---|
 | `access` | `EMBER_ACCESS` | `false`, or any value but empty, `1` and `true`, switches all of this off, the ID of the person included. |
 | `frameworkTables` | `EMBER_FRAMEWORK_TABLES` | Tables your framework keeps for itself, separated by commas, or an array of them. Statements about them are left out. `session` and `sessions` by default; your list replaces these. Names must match exactly, without regard to case. |
 
-An option beats its variable. To leave out a column, add `access.TABLE.COLUMN` to your [redaction rules](#redact-values), or `access.who.COLUMN` for a column of the person. Of a record Ember then only sees whether there is a value, and the person's column is left out. Columns with a secret name, such as `password` or `api_key`, are left out without a rule.
+An option beats its variable. To leave out a column, add `access.TABLE.COLUMN` to your [redaction rules](#redact-values), or `access.who.COLUMN` for a column of the person. Of a record Ember then only sees whether there is a value, and the person's column is left out. The person's own record needs its own rule: `access.users.email` doesn't reach it. A column of a joined table is shown as `TABLE_COLUMN`, but a rule names it by its own table. Columns with a secret name, such as `password` or `api_key`, are left out without a rule.
 
 ```sh
 EMBER_REDACT="access.patients.diagnosis, access.who.email"
@@ -211,13 +211,15 @@ const rows = db.prepare('SELECT * FROM orders WHERE id = ?').all(id)
 recordStatement('SELECT * FROM orders WHERE id = ?', { values: [id], rows })
 ```
 
-`values` is an array for `?` and `$1`, or an object for `:name`. `count` is how many rows were returned or changed, by default the number of `rows`. Set `mysql: true` for the dialect of MySQL and MariaDB.
+`values` is an array for `?` and `$1`, or an object for `:name`. `count` is how many rows were returned or changed, by default the number of `rows`. Leave `rows` out when two columns have the same name: an object holds only one of them, and nothing says which. Set `mysql: true` for the dialect of MySQL and MariaDB.
 
 Not observed are:
 
 - MongoDB and Redis, Prisma's own engine without a driver adapter, `pg.native`, and drivers you don't report yourself;
 - the rows of streams and cursors, rows with two columns of the same name, as a join with `SELECT *` gives, and `nestTables` of `mysql2`. The statement itself counts;
-- statements that start with `WITH`, procedures, triggers and what your service reads from a cache;
+- what a `UNION` gives beyond how many rows, and what comes from an expression or a query among the tables;
+- which records a statement that starts with `WITH` gives. It is read only to find secret and redacted columns under another name;
+- procedures, triggers and what your service reads from a cache;
 - which records `WHERE id = ANY($1)` names, unless the statement returns them;
 - jobs, requests without a known route, and everything when [HTTP events](#http-events) are off.
 
