@@ -191,14 +191,14 @@ The last call wins, and `setPerson(null)` forgets. The SDK takes the plain value
 
 **What stays in your process:** every value of a record and every value you bind. They go to the SDK's worker thread, where Ember's core makes names, forms and hashes of them and throws them away. The encrypted evidence does not have them either. Nothing is kept after the response is finished.
 
-**What leaves your process:** names of tables and columns, how many records, the form of a value (such as a number, a word or a UUID), which columns match which columns of the person, and keyed hashes of record IDs, of short words such as `draft` and of the person's own columns. The names of your claims are readable. One value goes further, **the ID of the person**: it is the user of the request in Ember, which reads a keyed hash of it, and it is in the encrypted evidence. Set an [identity key](#redact-values) and both hold only your HMAC of it.
+**What leaves your process:** names of tables and columns, how many records, the form of a value (such as a number, a word or a UUID), which columns match which columns of the person, and keyed hashes of record IDs, of short words such as `draft` and of the person's own columns. The names of your claims are readable. One value goes further, **the ID of the person**: it is the user of the request in Ember, which reads a keyed hash of it, and it is in the encrypted evidence. Set an [identity key](#redact-values) and both hold only your HMAC of it. The hashes of columns, `id` included, are always made with your tenant's key.
 
 | `register` option | Environment | |
 |---|---|---|
 | `access` | `EMBER_ACCESS` | `false`, or any value but empty, `1` and `true`, switches all of this off, the ID of the person included. |
 | `frameworkTables` | `EMBER_FRAMEWORK_TABLES` | Tables your framework keeps for itself, separated by commas, or an array of them. Statements about them are left out. `session` and `sessions` by default; your list replaces these. Names must match exactly, without regard to case. |
 
-An option beats its variable. To leave out a column, add `access.TABLE.COLUMN` to your [redaction rules](#redact-values), or `access.who.COLUMN` for a column of the person. Ember then only sees whether there is a value. Columns with a secret name, such as `password` or `api_key`, are left out without a rule.
+An option beats its variable. To leave out a column, add `access.TABLE.COLUMN` to your [redaction rules](#redact-values), or `access.who.COLUMN` for a column of the person. Of a record Ember then only sees whether there is a value, and the person's column is left out. Columns with a secret name, such as `password` or `api_key`, are left out without a rule.
 
 ```sh
 EMBER_REDACT="access.patients.diagnosis, access.who.email"
