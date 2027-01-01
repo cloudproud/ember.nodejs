@@ -17,7 +17,7 @@ test('the shared access vectors reach the observation but never the sealed event
   for (const vectors of groups.values()) {
     const platform = await edge(t, { hash: Buffer.from(cases.hash_key, 'hex') })
     process.env.EMBER_KEY = platform.key
-    const queue = openQueue({ redact: vectors[0].rules ?? '', identityKey: vectors[0].identity_key ?? '' })
+    const queue = openQueue({ apiUrl: platform.url, redact: vectors[0].rules ?? '', identityKey: vectors[0].identity_key ?? '' })
     for (const [i, { access }] of vectors.entries()) queue.enqueue({ id: String(i + 1), source: 'http', operation, access })
     await queue.shutdown()
     assert.equal(platform.observations.length, vectors.length)

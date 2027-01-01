@@ -83,6 +83,11 @@ test('a late id survives both column limits, without relabelling a login claim',
   }
   const login = await collect(() => {}, { person: { sub: '72' } })
   assert.deepEqual(login.who, { sub: '72' })
+  const empty = Object.fromEntries(Array.from({ length: 47 }, (_, i) => [`optional_${i}`, null]))
+  const wide = await collect(() => {}, { person: { ...empty, sub: '72', id: null } })
+  assert.equal(wide.principal, '72')
+  assert.equal(wide.who.sub, '72')
+  assert.equal(wide.who.id, undefined)
 })
 
 test('values, statements by hand and claims', async () => {

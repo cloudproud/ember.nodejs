@@ -80,17 +80,21 @@ const namesSize = (names: string[]) => names.reduce((size, name) => size + Buffe
 function personOf(record: unknown): { id: string; row: Rows; partial: boolean } | undefined {
   // A model keeps its columns in an object of its own: Sequelize in dataValues, Mongoose in _doc.
   const row = [own(record, 'dataValues'), own(record, '_doc')].find(inner => typeof inner === 'object' && inner) ?? record
-  const id = ['id', '_id', 'sub', 'userId', 'user_id', 'uid'].map(name => own(row, name))
-    .find(value => typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'bigint')
-  if (id === undefined || Buffer.byteLength(String(id)) > 256) return
+  const key = ['id', '_id', 'sub', 'userId', 'user_id', 'uid'].find(name => {
+    const value = own(row, name)
+    return typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'bigint'
+  })
+  if (!key) return
+  const id = String(own(row, key))
+  if (Buffer.byteLength(id) > 256) return
   const columns: string[] = []
   const cells: Cell[] = []
-  // The core keeps 32 traits. Preserve the actual database id, not a login alias under another redaction path.
+  // The core keeps 32 traits. Retain the selected column under its own redaction path.
   const names = Object.keys(row as object)
-  const at = names.indexOf('id')
+  const at = names.indexOf(key)
   if (at > 0) {
     names.splice(at, 1)
-    names.unshift('id')
+    names.unshift(key)
   }
   let partial = false
   for (const name of names) {
@@ -103,7 +107,7 @@ function personOf(record: unknown): { id: string; row: Rows; partial: boolean } 
     columns.push(name.toWellFormed())
     cells.push(cellOf(value))
   }
-  return { id: String(id).toWellFormed(), row: { columns, cells }, partial }
+  return { id: id.toWellFormed(), row: { columns, cells }, partial }
 }
 
 // The first word of a statement, past parentheses and comments. Every alternative starts differently, so it cannot backtrack.
