@@ -77,7 +77,7 @@ function cellOf(value: Plain): Cell {
 const namesSize = (names: string[]) => names.reduce((size, name) => size + Buffer.byteLength(name) + 4, 0)
 
 /** The columns of whoever is signed in that say something, or that they are empty, and their id. Undefined without an id. */
-function personOf(record: unknown): { id: string; row: Rows } | undefined {
+function personOf(record: unknown): { id: string; row: Rows; partial: boolean } | undefined {
   // A model keeps its columns in an object of its own: Sequelize in dataValues, Mongoose in _doc.
   const row = [own(record, 'dataValues'), own(record, '_doc')].find(inner => typeof inner === 'object' && inner) ?? record
   const id = ['id', '_id', 'sub', 'userId', 'user_id', 'uid'].map(name => own(row, name))
@@ -85,13 +85,25 @@ function personOf(record: unknown): { id: string; row: Rows } | undefined {
   if (id === undefined || Buffer.byteLength(String(id)) > 256) return
   const columns: string[] = []
   const cells: Cell[] = []
-  for (const name of Object.keys(row as object)) {
+  // The core keeps 32 traits. Preserve the actual database id, not a login alias under another redaction path.
+  const names = Object.keys(row as object)
+  const at = names.indexOf('id')
+  if (at > 0) {
+    names.splice(at, 1)
+    names.unshift('id')
+  }
+  let partial = false
+  for (const name of names) {
     const value = plain(held(row as object, name))
     if (value === something || Buffer.byteLength(name) > maxName) continue
+    if (cells.length === maxColumns) {
+      partial = true
+      break
+    }
     columns.push(name.toWellFormed())
-    if (cells.push(cellOf(value)) === maxColumns) break
+    cells.push(cellOf(value))
   }
-  return { id: String(id).toWellFormed(), row: { columns, cells } }
+  return { id: String(id).toWellFormed(), row: { columns, cells }, partial }
 }
 
 // The first word of a statement, past parentheses and comments. Every alternative starts differently, so it cannot backtrack.
@@ -209,7 +221,7 @@ export class Access {
     this.person = undefined
     this.statements = []
     this.claims.clear()
-    return person ? { principal: person.id, access: { who: person.row, statements, claims, partial } } : undefined
+    return person ? { principal: person.id, access: { who: person.row, statements, claims, partial: partial || person.partial } } : undefined
   }
 }
 
