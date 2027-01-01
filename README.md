@@ -26,7 +26,7 @@ Trace incoming HTTP requests, outbound calls and database operations in Node.js 
 
 ### From 0.10.0
 
-Ember now also knows **a role, a company or a relative that is in a table of its own**. No code changes are needed: what your code looks up there by the person's ID is enough. See [Who may do what](#who-may-do-what).
+Ember now also knows **a role, a company or a relative that is in a table of its own**. Give the SDK the database `id` used in those lookups. See [Who may do what](#who-may-do-what).
 
 - **What is new in what leaves your process:** a keyed hash of each number above 0 and each key together with the person's ID, and what a lookup by that ID asked for that found nothing. No value leaves.
 - **What it needs:** a platform with runtime 0.11.0 or later, so upgrade the SDK after the platform. An older platform refuses what this version sends.
@@ -192,7 +192,7 @@ app.use(async (req, res, next) => {
 })
 ```
 
-**A role, a company or a relative in a table of its own** needs no setup. What your code looks up there by the person's ID, Ember learns as something of that person, and it counts in their later requests too. That needs an ID that your database uses as well.
+**For roles, companies or relatives in other tables**, pass the database ID as `id`, for example `setPerson({ id: user.userId, role: user.role })`. Use the positive integer or key (such as a UUID) your queries use. A login claim such as `sub` can identify the principal but doesn't stand in for the database column. What your code looks up by `id` counts in later requests too. From 0.11.1 the SDK keeps `id` even when it comes last in a wide row.
 
 The last call wins, and `setPerson(null)` forgets. The SDK takes the plain values an object holds itself: text, numbers and booleans. It never runs a getter or a method. Of a Sequelize model it takes `dataValues`, of a Mongoose document `_doc`. The ID is the first of `id`, `_id`, `sub`, `userId`, `user_id` and `uid` that is a number or text. An `ObjectId` is neither, so pass `setPerson({ id: String(user._id), role: user.role })`. Without an ID nothing is sent.
 

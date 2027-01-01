@@ -71,6 +71,25 @@ test('a person is who the service says, else the user on the request; no getter 
   assert.equal((await collect(() => { setPerson({ id: 1 }); setPerson({ id: 2 }) })).principal, '2')
 })
 
+test('a late id survives both column limits, without relabelling a login claim', async () => {
+  const user = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`field_${i}`, i + 1]))
+  user.id = 72
+  for (const options of [{ person: user }, { person: undefined, requests: [{ user }] }]) {
+    const { principal, who, partial } = await collect(() => {}, options)
+    assert.equal(principal, '72')
+    assert.ok(Object.keys(who).slice(0, 32).includes('id'))
+    assert.equal(who.id, 72)
+    assert.equal(partial, true)
+  }
+  const login = await collect(() => {}, { person: { sub: '72' } })
+  assert.deepEqual(login.who, { sub: '72' })
+  const empty = Object.fromEntries(Array.from({ length: 47 }, (_, i) => [`optional_${i}`, null]))
+  const wide = await collect(() => {}, { person: { ...empty, sub: '72', id: null } })
+  assert.equal(wide.principal, '72')
+  assert.equal(wide.who.sub, '72')
+  assert.equal(wide.who.id, undefined)
+})
+
 test('values, statements by hand and claims', async () => {
   const letter = { id: '12', state: 'signed', body: 'é'.repeat(33), bad: '\ud83d', open: false, sum: 1.5, made: new Date(), scan: Buffer.from('x'), meta: { a: 1 }, none: null }
   const got = await collect(() => {

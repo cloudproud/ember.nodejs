@@ -63,10 +63,9 @@ function signed(req, body, id, key) {
   assert.ok(verify(null, Buffer.from(base), key, Buffer.from(h.signature.slice(6, -1), 'base64')))
 }
 
-export async function edge(t, { refuseFirst = false, missingKeys = false, firstStatus, keyUrl } = {}) {
+export async function edge(t, { refuseFirst = false, missingKeys = false, firstStatus, keyUrl, hash = randomBytes(32) } = {}) {
   const credential = randomUUID()
   const node = randomUUID()
-  const hash = randomBytes(32)
   const enrollment = generateKeyPairSync('ed25519')
   let instance
   const registrations = []
